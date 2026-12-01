@@ -1,0 +1,699 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Warning Letter Workbench record",
+  "description": "One record per FDA warning letter. Confidence is a heuristic score.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "source_url",
+    "source_sha256",
+    "subject",
+    "fields"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$"
+    },
+    "source_url": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^(?:https://www[.]fda[.]gov/[^\\s]+|urn:docai:source:[a-f0-9]{32})$"
+    },
+    "source_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "subject": {
+      "type": "string"
+    },
+    "fields": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "company",
+        "letter_date",
+        "office",
+        "category",
+        "cfr",
+        "topics"
+      ],
+      "properties": {
+        "company": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "value",
+            "confidence",
+            "evidence",
+            "method",
+            "review_required"
+          ],
+          "properties": {
+            "value": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1
+            },
+            "confidence": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true
+            },
+            "method": {
+              "type": "string",
+              "minLength": 1
+            },
+            "review_required": {
+              "type": "boolean"
+            },
+            "analyst_review": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "decision",
+                "original_value",
+                "extraction_fingerprint",
+                "reviewer",
+                "reviewed_at"
+              ],
+              "properties": {
+                "decision": {
+                  "enum": [
+                    "accept",
+                    "correct",
+                    "escalate"
+                  ]
+                },
+                "original_value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "minLength": 1
+                },
+                "extraction_fingerprint": {
+                  "type": "string",
+                  "pattern": "^v1:[a-f0-9]{64}$"
+                },
+                "reviewer": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "reviewed_at": {
+                  "type": "string",
+                  "minLength": 1,
+                  "format": "date-time"
+                },
+                "review_rationale": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2000
+                },
+                "review_reference": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                }
+              }
+            }
+          }
+        },
+        "letter_date": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "value",
+            "confidence",
+            "evidence",
+            "method",
+            "review_required"
+          ],
+          "properties": {
+            "value": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "format": "date"
+            },
+            "confidence": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true
+            },
+            "method": {
+              "type": "string",
+              "minLength": 1
+            },
+            "review_required": {
+              "type": "boolean"
+            },
+            "analyst_review": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "decision",
+                "original_value",
+                "extraction_fingerprint",
+                "reviewer",
+                "reviewed_at"
+              ],
+              "properties": {
+                "decision": {
+                  "enum": [
+                    "accept",
+                    "correct",
+                    "escalate"
+                  ]
+                },
+                "original_value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "minLength": 1,
+                  "format": "date"
+                },
+                "extraction_fingerprint": {
+                  "type": "string",
+                  "pattern": "^v1:[a-f0-9]{64}$"
+                },
+                "reviewer": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "reviewed_at": {
+                  "type": "string",
+                  "minLength": 1,
+                  "format": "date-time"
+                },
+                "review_rationale": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2000
+                },
+                "review_reference": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                }
+              }
+            }
+          }
+        },
+        "office": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "value",
+            "confidence",
+            "evidence",
+            "method",
+            "review_required"
+          ],
+          "properties": {
+            "value": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1
+            },
+            "confidence": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true
+            },
+            "method": {
+              "type": "string",
+              "minLength": 1
+            },
+            "review_required": {
+              "type": "boolean"
+            },
+            "analyst_review": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "decision",
+                "original_value",
+                "extraction_fingerprint",
+                "reviewer",
+                "reviewed_at"
+              ],
+              "properties": {
+                "decision": {
+                  "enum": [
+                    "accept",
+                    "correct",
+                    "escalate"
+                  ]
+                },
+                "original_value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "minLength": 1
+                },
+                "extraction_fingerprint": {
+                  "type": "string",
+                  "pattern": "^v1:[a-f0-9]{64}$"
+                },
+                "reviewer": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "reviewed_at": {
+                  "type": "string",
+                  "minLength": 1,
+                  "format": "date-time"
+                },
+                "review_rationale": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2000
+                },
+                "review_reference": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                }
+              }
+            }
+          }
+        },
+        "category": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "value",
+            "confidence",
+            "evidence",
+            "method",
+            "review_required"
+          ],
+          "properties": {
+            "value": {
+              "enum": [
+                "Food",
+                "Dietary supplements",
+                "Drugs",
+                "Medical devices",
+                "Cosmetics",
+                "Tobacco",
+                "Veterinary products",
+                "Biologics",
+                "Other / unclear",
+                null
+              ]
+            },
+            "confidence": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true
+            },
+            "method": {
+              "type": "string",
+              "minLength": 1
+            },
+            "review_required": {
+              "type": "boolean"
+            },
+            "analyst_review": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "decision",
+                "original_value",
+                "extraction_fingerprint",
+                "reviewer",
+                "reviewed_at"
+              ],
+              "properties": {
+                "decision": {
+                  "enum": [
+                    "accept",
+                    "correct",
+                    "escalate"
+                  ]
+                },
+                "original_value": {
+                  "enum": [
+                    "Food",
+                    "Dietary supplements",
+                    "Drugs",
+                    "Medical devices",
+                    "Cosmetics",
+                    "Tobacco",
+                    "Veterinary products",
+                    "Biologics",
+                    "Other / unclear",
+                    null
+                  ]
+                },
+                "extraction_fingerprint": {
+                  "type": "string",
+                  "pattern": "^v1:[a-f0-9]{64}$"
+                },
+                "reviewer": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "reviewed_at": {
+                  "type": "string",
+                  "minLength": 1,
+                  "format": "date-time"
+                },
+                "review_rationale": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2000
+                },
+                "review_reference": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                }
+              }
+            }
+          }
+        },
+        "cfr": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "value",
+            "confidence",
+            "evidence",
+            "method",
+            "review_required"
+          ],
+          "properties": {
+            "value": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[0-9]+(?:\\.[0-9]+[a-z]?(?:-[0-9]+)?)?$"
+              },
+              "uniqueItems": true
+            },
+            "confidence": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true
+            },
+            "method": {
+              "type": "string",
+              "minLength": 1
+            },
+            "review_required": {
+              "type": "boolean"
+            },
+            "analyst_review": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "decision",
+                "original_value",
+                "extraction_fingerprint",
+                "reviewer",
+                "reviewed_at"
+              ],
+              "properties": {
+                "decision": {
+                  "enum": [
+                    "accept",
+                    "correct",
+                    "escalate"
+                  ]
+                },
+                "original_value": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[0-9]+(?:\\.[0-9]+[a-z]?(?:-[0-9]+)?)?$"
+                  },
+                  "uniqueItems": true
+                },
+                "extraction_fingerprint": {
+                  "type": "string",
+                  "pattern": "^v1:[a-f0-9]{64}$"
+                },
+                "reviewer": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "reviewed_at": {
+                  "type": "string",
+                  "minLength": 1,
+                  "format": "date-time"
+                },
+                "review_rationale": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2000
+                },
+                "review_reference": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                }
+              }
+            }
+          }
+        },
+        "topics": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "value",
+            "confidence",
+            "evidence",
+            "method",
+            "review_required"
+          ],
+          "properties": {
+            "value": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "Manufacturing practices",
+                  "Unapproved product",
+                  "Misbranding or labeling",
+                  "Unauthorized marketing",
+                  "Food safety controls",
+                  "Recordkeeping",
+                  "Reporting or registration",
+                  "Adulteration",
+                  "Import controls",
+                  "Clinical investigation",
+                  "Product safety",
+                  "Other"
+                ]
+              },
+              "uniqueItems": true
+            },
+            "confidence": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true
+            },
+            "method": {
+              "type": "string",
+              "minLength": 1
+            },
+            "review_required": {
+              "type": "boolean"
+            },
+            "analyst_review": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "decision",
+                "original_value",
+                "extraction_fingerprint",
+                "reviewer",
+                "reviewed_at"
+              ],
+              "properties": {
+                "decision": {
+                  "enum": [
+                    "accept",
+                    "correct",
+                    "escalate"
+                  ]
+                },
+                "original_value": {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "Manufacturing practices",
+                      "Unapproved product",
+                      "Misbranding or labeling",
+                      "Unauthorized marketing",
+                      "Food safety controls",
+                      "Recordkeeping",
+                      "Reporting or registration",
+                      "Adulteration",
+                      "Import controls",
+                      "Clinical investigation",
+                      "Product safety",
+                      "Other"
+                    ]
+                  },
+                  "uniqueItems": true
+                },
+                "extraction_fingerprint": {
+                  "type": "string",
+                  "pattern": "^v1:[a-f0-9]{64}$"
+                },
+                "reviewer": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "reviewed_at": {
+                  "type": "string",
+                  "minLength": 1,
+                  "format": "date-time"
+                },
+                "review_rationale": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2000
+                },
+                "review_reference": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "topic_suggestions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "label",
+          "paragraph",
+          "evidence",
+          "provider",
+          "model"
+        ],
+        "properties": {
+          "label": {
+            "enum": [
+              "Manufacturing practices",
+              "Unapproved product",
+              "Misbranding or labeling",
+              "Unauthorized marketing",
+              "Food safety controls",
+              "Recordkeeping",
+              "Reporting or registration",
+              "Adulteration",
+              "Import controls",
+              "Clinical investigation",
+              "Product safety",
+              "Other"
+            ]
+          },
+          "paragraph": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "evidence": {
+            "type": "string",
+            "minLength": 1
+          },
+          "provider": {
+            "const": "ollama"
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "uniqueItems": true
+    },
+    "topic_backend_error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "model",
+        "reason"
+      ],
+      "properties": {
+        "provider": {
+          "const": "ollama"
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "const": "request_or_response_error"
+        }
+      }
+    }
+  }
+}

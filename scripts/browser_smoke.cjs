@@ -1,0 +1,374 @@
+const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+const { chromium } = require(
+  process.env.DOCAI_PLAYWRIGHT_MODULE || path.resolve("build/browser-tool/node_modules/playwright"),
+);
+
+const args = process.argv.slice(2);
+const [bundleDir, screenshotDir] = args.filter(arg => arg !== "--documented");
+const source = path.resolve(bundleDir || "build/ci");
+const screenshots = screenshotDir && path.resolve(screenshotDir);
+const verifyDocumented = args.includes("--documented") || Boolean(screenshots);
+const records = fs.readFileSync(path.join(source, "letters.jsonl"), "utf8")
+  .trim().split("\n").map(line => JSON.parse(line));
+const manifest = JSON.parse(fs.readFileSync(path.join(source, "source-manifest.json"), "utf8"));
+const byRecordId = new Map(records.map(record => [record.id, record]));
+const compare = (left, right) => left < right ? -1 : left > right ? 1 : 0;
+const officialSource = /^https:\/\/(?:www\.)?fda\.gov\//;
+const fields = records.flatMap(record => Object.entries(record.fields)
+  .filter(([, field]) => field.review_required)
+  .map(([key, field]) => ({ id: record.id, key, field })))
+  .sort((a, b) => a.field.confidence - b.field.confidence || compare(a.id, b.id) || compare(a.key, b.key));
+const formatPercent = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 2 });
+const indexUrl = pathToFileURL(path.join(source, "index.html")).href;
+const managed = fs.lstatSync(path.join(source, "index.html")).isSymbolicLink();
+
+async function rows(page) {
+  return page.locator("#results tr").evaluateAll(items => items.map(item => ({
+    id: item.dataset.recordId,
+    key: item.dataset.reviewField,
+    reason: item.dataset.reviewReason,
+    cells: Array.from(item.cells, cell => cell.textContent.trim()),
+  })));
+}
+
+async function checkFilters(page, candidateRow) {
+  const { id, fields: expected } = byRecordId.get(candidateRow.id);
+  const clear = page.getByRole("button", { name: "Clear", exact: true });
+  const companies = page.getByRole("searchbox", { name: "Company" });
+
+  await companies.fill(expected.company.value);
+  assert((await rows(page)).some(row => row.id === id), "Company filter lost the selected letter.");
+  assert((await rows(page)).every(row => byRecordId.get(row.id).fields.company.value
+    .toLowerCase().includes(expected.company.value.toLowerCase())), "Company filter leaked an unrelated letter.");
+  await clear.click();
+
+  const citation = expected.cfr.value[0];
+  await page.getByRole("searchbox", { name: "21 CFR citation" }).fill("21 C.F.R. " + citation);
+  const citationRows = await rows(page);
+  assert(citationRows.length > 0 && citationRows.every(row => byRecordId.get(row.id).fields.cfr.value
+    .some(value => value === citation || value.startsWith(citation + "."))), "Citation filter failed.");
+  await clear.click();
+
+  await page.getByRole("combobox", { name: "Product category" }).selectOption(expected.category.value);
+  const categoryRows = await rows(page);
+  assert(categoryRows.length > 0 && categoryRows.every(row =>
+    byRecordId.get(row.id).fields.category.value === expected.category.value), "Category filter failed.");
+  await clear.click();
+
+  await page.getByRole("textbox", { name: "Issued from" }).fill(expected.letter_date.value);
+  await page.getByRole("textbox", { name: "Issued through" }).fill(expected.letter_date.value);
+  const dateRows = await rows(page);
+  assert(dateRows.length > 0 && dateRows.every(row =>
+    byRecordId.get(row.id).fields.letter_date.value === expected.letter_date.value), "Inclusive date filters failed.");
+  await clear.click();
+}
+
+function readCsv(filename) {
+  return JSON.parse(execFileSync("python3", ["-c", `
+import csv, json, sys
+with open(sys.argv[1], encoding="utf-8", newline="") as handle:
+    print(json.dumps(list(csv.reader(handle))))
+`, filename], { encoding: "utf8" }));
+}
+
+async function downloadFilteredQueue(page) {
+  const pending = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download filtered queue CSV" }).click();
+  const download = await pending;
+  assert.equal(download.suggestedFilename(), "review-queue-filtered.csv");
+  return download.path();
+}
+
+async function checkQueueFilters(page, reasons) {
+  const fullCsv = path.join(source, "review-queue.csv");
+  assert.deepEqual(fs.readFileSync(await downloadFilteredQueue(page)), fs.readFileSync(fullCsv));
+  const [header, ...fullRows] = readCsv(fullCsv);
+  const fieldSelect = page.getByRole("combobox", { name: "Review field" });
+  const reasonSelect = page.getByRole("combobox", { name: "Routing reason" });
+  const companyInput = page.getByRole("searchbox", { name: "Company" });
+  const clear = page.getByRole("button", { name: "Clear", exact: true });
+  const field = fields.some(entry => entry.key === "topics") ? "topics" : fields[0].key;
+
+  await fieldSelect.selectOption(field);
+  const fieldRows = await rows(page);
+  assert(fieldRows.length && fieldRows.every(row => row.key === field), "Field filter failed.");
+  assert.deepEqual(readCsv(await downloadFilteredQueue(page)), [header, ...fullRows.filter(row => row[3] === field)],
+    "Filtered download must include matching fields on every page.");
+
+  const target = fields.find(entry => entry.field.method === "title_21_unresolved_shorthand") || fields[0];
+  const reason = reasons.get(target.id + ":" + target.key);
+  if (target.field.method === "title_21_unresolved_shorthand") assert.equal(reason, "citation-shorthand");
+  await fieldSelect.selectOption("");
+  await reasonSelect.selectOption(reason);
+  const reasonRows = await rows(page);
+  assert(reasonRows.length && reasonRows.every(row => row.reason === reason), "Routing reason filter failed.");
+  const company = byRecordId.get(target.id).fields.company.value || "Unknown company";
+  await fieldSelect.selectOption(target.key);
+  await companyInput.fill(company);
+  const filteredRows = await rows(page);
+  assert(filteredRows.some(row => row.id === target.id && row.key === target.key), "Combined filters lost the target row.");
+  const filteredCsvRows = fullRows.filter(row => row[3] === target.key && reasons.get(row[0] + ":" + row[3]) === reason
+    && (byRecordId.get(row[0]).fields.company.value || "Unknown company").toLowerCase().includes(company.toLowerCase()));
+  assert.deepEqual(readCsv(await downloadFilteredQueue(page)), [header, ...filteredCsvRows],
+    "Filtered download must contain exactly the rows matching all active filters.");
+  await companyInput.fill("No matching company for this browser smoke test");
+  assert.deepEqual(await rows(page), []);
+  assert.deepEqual(readCsv(await downloadFilteredQueue(page)), [header], "An empty queue still needs its importer headers.");
+  await clear.click();
+  await page.waitForFunction(() => !document.querySelector("#review-field").value
+    && !document.querySelector("#review-reason").value && document.querySelector("#results tr"));
+}
+
+async function checkQueue(page, context, documented) {
+  await page.getByRole("button", { name: /Review queue/ }).click();
+  assert.equal(await page.getByRole("columnheader", { name: "Confidence", exact: true }).count(), 1,
+    "Review mode must expose a confidence column for individual fields.");
+  const exportLink = page.getByRole("link", { name: "Download full queue CSV" });
+  const downloadPending = page.waitForEvent("download");
+  await exportLink.click();
+  const download = await downloadPending;
+  assert.equal(download.suggestedFilename(), "review-queue.csv");
+  assert.deepEqual(fs.readFileSync(await download.path()), fs.readFileSync(path.join(source, "review-queue.csv")));
+  const next = page.getByRole("button", { name: "Next page" });
+  const expectedRows = fields.map(({ id, key, field }) => ({
+    id, key, score: formatPercent.format(field.confidence),
+    value: (Array.isArray(field.value) ? field.value.join(", ") : field.value) || "No value extracted",
+  }));
+  const actualRows = [];
+  const reasons = new Map();
+  let firstPageSize;
+  for (;;) {
+    const current = await rows(page);
+    if (manifest.topic_review === "all") {
+      assert(current.filter(row => row.key === "topics").every(row => row.cells[1].includes("Required by policy")),
+        "Theme policy rows should show the reason for review.");
+    }
+    firstPageSize ??= current.length;
+    for (const row of current) reasons.set(row.id + ":" + row.key, row.reason);
+    actualRows.push(...current.map(({ id, key, cells }) => ({ id, key, score: cells[3], value: cells[2] })));
+    if (!await next.isVisible() || await next.isDisabled()) break;
+    await next.click();
+    assert(actualRows.length < expectedRows.length, "Unexpected extra queue page.");
+  }
+  assert.deepEqual(actualRows, expectedRows, "Queue must display every required field in confidence order.");
+  await checkQueueFilters(page, reasons);
+
+  const company = fields.map(({ id }) => byRecordId.get(id).fields.company.value).find(Boolean);
+  await page.getByRole("searchbox", { name: "Company" }).fill(company);
+  const filtered = await rows(page);
+  assert(filtered.length && filtered.every(row => byRecordId.get(row.id).fields.company.value
+    .toLowerCase().includes(company.toLowerCase())), "Company filter failed in the review queue.");
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await page.waitForFunction(expected => document.querySelector("#results tr")?.dataset.recordId === expected,
+    fields[0].id);
+
+  const withEvidence = fields.findIndex(entry => documented
+    ? entry.id === documented.id && entry.key === documented.key
+    : entry.field.evidence.length > 0 && officialSource.test(byRecordId.get(entry.id).source_url));
+  assert(withEvidence >= 0, "The fixture must contain a flagged field with supporting evidence.");
+  for (let i = 0; i < Math.floor(withEvidence / firstPageSize); i += 1) await next.click();
+  const record = fields[withEvidence];
+  const entry = page.locator("#results tr").nth(withEvidence % firstPageSize);
+  const trigger = entry.getByRole("button", { name: /Inspect/ });
+  await trigger.press("Enter");
+  const dialog = page.getByRole("dialog");
+  assert(await dialog.isVisible(), "Keyboard activation did not open the evidence drawer.");
+  const details = dialog.locator('details[data-field="' + record.key + '"]');
+  assert(await details.evaluate(el => el.open), "The requested field did not open directly.");
+  await checkEvidence(details, record.key, record.field);
+  const sourceLink = dialog.getByRole("link", { name: "Open FDA letter" });
+  assert.match(await sourceLink.getAttribute("href"), officialSource);
+  await page.keyboard.press("Escape");
+  assert(!await dialog.isVisible(), "Escape did not close the evidence drawer.");
+  assert(await trigger.evaluate(el => document.activeElement === el), "Focus did not return to the queue control.");
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth),
+    "The mobile review queue overflows its viewport.");
+  assert.equal(context.pages().length, 1, "Browser checks opened an unexpected tab.");
+}
+
+async function checkPrivateReview(page) {
+  assert(await page.getByText(/^Private review view/).isVisible());
+  const states = { accept: "Accepted", correct: "Corrected", escalate: "Unresolved" };
+  for (const [decision, state] of Object.entries(states)) {
+    const record = records.find(item => Object.values(item.fields)
+      .some(field => field.analyst_review?.decision === decision));
+    if (!record) continue;
+    const [key, field] = Object.entries(record.fields)
+      .find(([, value]) => value.analyst_review?.decision === decision);
+    await page.getByRole("combobox", { name: "Review state" }).selectOption(state);
+    await page.getByRole("searchbox", { name: "Company" }).fill(record.fields.company.value);
+    const row = page.locator('#results tr[data-record-id="' + record.id + '"]');
+    await row.locator(".company-link").click();
+    const details = page.getByRole("dialog").locator('details[data-field="' + key + '"]');
+    assert.equal((await details.locator(".field-score").textContent()).trim(), state);
+    const expectedValue = Array.isArray(field.value) ? field.value.join(", ") : field.value;
+    assert.equal(await details.locator(".field-value").textContent(), expectedValue || "No value extracted");
+    if (decision === "correct") {
+      if (!await details.evaluate(element => element.open)) await details.locator("summary").click();
+      assert(await details.getByText(/^Original extracted value/).isVisible());
+    }
+    for (const [key, label] of [["review_rationale", "Analyst rationale"], ["review_reference", "Analyst reference"]]) {
+      if (field.analyst_review[key]) {
+        if (!await details.evaluate(element => element.open)) await details.locator("summary").click();
+        assert(await details.getByText(label + " / " + field.analyst_review[key], { exact: true }).isVisible());
+      }
+    }
+    await page.keyboard.press("Escape");
+  }
+}
+
+async function checkEvidence(details, key, field) {
+  const quotes = details.locator("blockquote");
+  assert(await quotes.first().isVisible(), "Supporting passage is not visible.");
+  if (key !== "cfr") {
+    assert.equal(await quotes.first().textContent(), field.evidence[0]);
+    return;
+  }
+
+  const actual = await details.locator(".evidence").evaluateAll(blocks => blocks.map(block => ({
+    labels: block.querySelector("figcaption")?.textContent.split(", ") ?? [],
+    passage: (block.querySelector("blockquote") || block).textContent,
+  })));
+  const entries = field.evidence.map(item =>
+    item.match(/^(21 CFR [^|]+|Unresolved CFR shorthand) \| (Paragraph \d+: .+)$/));
+  const unlabelledCount = entries.filter(entry => !entry).length;
+  const expectedPassages = new Set(entries.filter(Boolean).map(entry => entry[2]));
+  const expectedCount = expectedPassages.size + unlabelledCount;
+  assert.equal(actual.length, expectedCount, "Repeated evidence should use one shared passage.");
+  assert.equal(await quotes.count(), expectedCount, "Each passage should be quoted once.");
+  assert.deepEqual(actual.flatMap(({ labels, passage }) =>
+    labels.length ? labels.map(label => label + " | " + passage) : [passage]).sort(), [...field.evidence].sort(),
+  "All citation labels and paragraph anchors must remain visible.");
+  if (entries.some(entry => entry?.[1] === "Unresolved CFR shorthand")) {
+    assert(actual[0].labels.includes("Unresolved CFR shorthand"), "The review-triggering passage must appear first.");
+  }
+}
+
+async function checkEvidenceLink(page, { id, key, fragment }, screenshot) {
+  const link = new URL(indexUrl);
+  link.hash = fragment ?? new URLSearchParams({ record: id, field: key }).toString();
+  await page.goto("about:blank");
+  await page.goto(link.href);
+  const dialog = page.getByRole("dialog");
+  const details = dialog.locator('details[data-field="' + key + '"]');
+  assert.equal(new URL(page.url()).hash, link.hash, "The launcher did not preserve the requested fragment.");
+  await checkEvidence(details, key, byRecordId.get(id).fields[key]);
+  assert(await details.evaluate(element => element.open), "Evidence link did not expand the requested field.");
+  if (screenshot) await page.screenshot({ path: screenshot });
+  await page.keyboard.press("Escape");
+  assert(!await dialog.isVisible(), "Escape did not close the linked evidence drawer.");
+}
+
+function documentedEvidence() {
+  const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8");
+  const fragment = readme.match(/\[Inspect citation evidence\]\([^\s#)]*#([^\s)]+)\)/)?.[1];
+  assert(fragment, "The README needs a link to the evidence example.");
+  const request = new URLSearchParams(fragment);
+  const id = request.get("record");
+  const key = request.get("field");
+  const record = byRecordId.get(id);
+  assert(key === "cfr" && record && officialSource.test(record.source_url)
+    && record.fields.cfr.review_required && record.fields.cfr.method === "title_21_unresolved_shorthand",
+    "The README evidence example must open a public letter with unresolved citation shorthand in the queue.");
+  assert(record.fields.cfr.evidence.some(item => item.startsWith("Unresolved CFR shorthand | ")),
+    "The documented field must include the passage that triggered review.");
+  const normalized = record.fields.cfr.evidence.filter(item => item.startsWith("21 CFR "));
+  assert(normalized.length > new Set(normalized.map(item => item.split(" | ", 2)[1])).size,
+    "The documented field must demonstrate multiple citations sharing one passage.");
+  return { id, key, fragment };
+}
+
+async function main() {
+  const documented = verifyDocumented ? documentedEvidence() : null;
+  if (screenshots) fs.mkdirSync(screenshots, { recursive: true });
+  const browser = await chromium.launch({ channel: process.env.DOCAI_BROWSER_CHANNEL });
+  try {
+    const context = await browser.newContext({
+      offline: true,
+      viewport: { width: 1440, height: 970 },
+      deviceScaleFactor: screenshots ? 2 : 1,
+      acceptDownloads: true,
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(7000);
+    const pageErrors = [];
+    const remoteRequests = [];
+    page.on("pageerror", error => pageErrors.push(error.message));
+    page.on("request", request => {
+      if (/^https?:/.test(request.url())) remoteRequests.push(request.url());
+    });
+    await page.goto(indexUrl);
+    assert((await page.locator("#result-status").textContent()).includes("matching letter"), "The local snapshot did not render.");
+    if (managed) {
+      assert.match(new URL(page.url()).pathname, /\/\.docai-bundles\/version-[a-f0-9]+\/index\.html$/,
+        "The managed launcher did not pin an immutable bundle.");
+    }
+    assert.equal(await page.getByText("With extracted 21 CFR citations", { exact: true }).count(), 1);
+    const dated = records.filter(record => record.fields.letter_date.value).length;
+    assert.equal(await page.locator("#chart-denominator").textContent(),
+      `${dated.toLocaleString("en-US")} of ${records.length.toLocaleString("en-US")} sampled letters charted · `
+      + `${(records.length - dated).toLocaleString("en-US")} undated`);
+    if (manifest.analyst_review) {
+      await checkPrivateReview(page);
+      assert.deepEqual(pageErrors, [], "Private review raised an unhandled browser error.");
+      assert.deepEqual(remoteRequests, [], "The private bundle requested a remote asset.");
+      await context.close();
+      console.log("Private browser smoke passed: accepted, corrected, and unresolved review states.");
+      return;
+    }
+    await checkQueue(page, context, documented);
+    await page.setViewportSize({ width: 1440, height: 970 });
+    await page.getByRole("button", { name: "All letters" }).click();
+    const firstPage = await rows(page);
+    const nextPage = page.getByRole("button", { name: "Next page" });
+    await nextPage.click();
+    const secondPage = await rows(page);
+    assert(secondPage.length > 0 && secondPage.every(row => !firstPage.some(first => first.id === row.id)),
+      "Pagination skipped or repeated an archive page.");
+    await page.getByRole("button", { name: "Previous page" }).click();
+    assert.deepEqual(await rows(page), firstPage, "Previous did not restore the original archive page.");
+    const candidate = firstPage.find(row => {
+      const values = byRecordId.get(row.id).fields;
+      return values.company.value && values.cfr.value.length && values.category.value && values.letter_date.value;
+    });
+    assert(candidate, "The fixture must include a first-page letter with values for all four filters.");
+    await checkFilters(page, candidate);
+    const protectedRecord = records.find(record => record.source_url.startsWith("urn:docai:source:"));
+    if (protectedRecord) {
+      const company = protectedRecord.fields.company.value;
+      await page.getByRole("searchbox", { name: "Company" }).fill(company);
+      await page.getByRole("button", { name: company, exact: true }).click();
+      assert(await page.getByText("Source link withheld for privacy.", { exact: true }).isVisible());
+      assert(await page.locator("#original-link").isHidden());
+      assert.equal(await page.locator("#original-link").getAttribute("href"), null);
+      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "Clear", exact: true }).click();
+    }
+    await page.waitForFunction(() => document.querySelector("#pager")?.hidden === false);
+    if (screenshots) {
+      await page.evaluate(() => scrollTo(0, 0));
+      await page.screenshot({ path: path.join(screenshots, "workbench.png") });
+    }
+    const evidenceLink = documented
+      || fields.find(entry => entry.field.evidence.length && officialSource.test(byRecordId.get(entry.id).source_url));
+    assert(evidenceLink, "The fixture needs a public letter with evidence for direct links.");
+    await checkEvidenceLink(page, evidenceLink, screenshots && path.join(screenshots, "workbench-evidence.png"));
+    assert.deepEqual(pageErrors, [], "Dashboard raised an unhandled browser error.");
+    assert.deepEqual(remoteRequests, [], "Opening the local bundle requested a remote asset.");
+    await context.close();
+  } finally {
+    await browser.close();
+  }
+  console.log("Browser smoke passed: offline bundle, archive and queue filters, pagination, full and filtered CSV downloads, and keyboard and linked evidence.");
+}
+
+main().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

@@ -1,0 +1,209 @@
+"""Command-line entry point for acquisition and offline publication builds."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import tempfile
+from datetime import date
+from pathlib import Path
+
+from .evaluate import evaluate, format_metrics
+from .export import export_records, read_jsonl, write_json
+from .extract import DEFAULT_THRESHOLD, extract
+from .frame import manifest_window, validate_source_frame
+from .snapshot import FRAME
+
+SNAPSHOT = Path("data/fda_letters.jsonl")
+MANIFEST = Path("data/source_manifest.json")
+GOLD = Path("eval/gold.jsonl")
+
+
+def _build(args: argparse.Namespace) -> int:
+    from .bundle import publish_bundle
+    from .presentation import render_dashboard, render_report
+    from .snapshot import pin_inputs
+
+    source_path, manifest_path = pin_inputs(args.input, args.manifest)
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict):
+        raise ValueError("Source manifest must be a JSON object.")
+    start, end = manifest_window(manifest)
+    sources = read_jsonl(source_path, expected_sha256=manifest.get("snapshot_sha256"), validate_paragraphs=True)
+    if not sources:
+        raise ValueError("The source snapshot is empty.")
+    population = validate_source_frame(manifest, manifest_path.parent, sources)
+    expected_count = manifest.get("documents")
+    if isinstance(expected_count, int) and expected_count != len(sources):
+        raise ValueError("Source snapshot count disagrees with its manifest.")
+    if args.llm_model and args.gold:
+        raise ValueError("Evaluate the reproducible baseline with the model backend disabled.")
+    destination = args.output or Path("build")
+    resolved_destination = destination.resolve()
+    docs_directory = Path("docs").resolve()
+    static_output = args.static or resolved_destination == docs_directory
+    if args.review_audit:
+        if args.output is None or resolved_destination.is_relative_to(docs_directory):
+            raise ValueError("Choose an explicit private output directory outside docs for analyst decisions.")
+        if args.gold:
+            raise ValueError("Evaluate baseline extraction before applying analyst decisions.")
+    records = [
+        extract(source, args.threshold, review_all_topics=args.topic_review == "all")
+        for source in sources
+    ]
+    review_summary = None
+    if args.review_audit:
+        from .review import apply_review
+
+        records, review_summary = apply_review(records, read_jsonl(args.review_audit))
+    for record in records:
+        if issue := record["fields"]["letter_date"]["value"]:
+            issue_date = date.fromisoformat(issue)
+            if (start is not None and issue_date < start) or (end is not None and issue_date > end):
+                raise ValueError(f"Letter issue date {issue} is outside the source manifest window.")
+    if args.llm_model:
+        from .llm import suggest_topics
+
+        for record, source in zip(records, sources, strict=True):
+            suggest_topics(record, source, args.llm_model)
+    records.sort(key=lambda item: (
+        item["fields"]["letter_date"]["value"] or "", item["id"]
+    ), reverse=True)
+    metrics = evaluate(records, read_jsonl(args.gold), sources=sources) if args.gold else None
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".docai-", dir=destination.parent) as work:
+        staging = Path(work) / "bundle"
+        staging.mkdir()
+        review_count = export_records(records, staging)
+        published_manifest = {
+            **{key: value for key, value in manifest.items()
+               if key not in {"analyst_review", "topic_backend_failures"}},
+            "extracted_documents": len(records),
+            "review_threshold": args.threshold,
+            "topic_review": args.topic_review,
+            "review_fields": review_count,
+            "backend": "local_ollama_review" if args.llm_model else "cpu_rules",
+        }
+        if population is not None:
+            (staging / FRAME).write_bytes(population.payload)
+            published_manifest["population_file"] = FRAME
+        if review_summary is not None:
+            published_manifest["analyst_review"] = review_summary
+        if args.llm_model:
+            published_manifest["topic_backend_failures"] = sum("topic_backend_error" in row for row in records)
+        if metrics is not None:
+            metrics["review_threshold"] = args.threshold
+            metrics["topic_review"] = args.topic_review
+            write_json(staging / "metrics.json", metrics)
+        write_json(staging / "source-manifest.json", published_manifest)
+        render_dashboard(records, published_manifest, staging, report_month=args.report_month)
+        render_report(records, published_manifest, staging / "trend-report.pdf",
+                      report_month=args.report_month)
+        (staging / ".nojekyll").touch()
+        active = publish_bundle(staging, destination, static=static_output)
+
+    print(f"Extracted {len(records)} letters, routed {review_count} fields to review.")
+    print(f"Generated dashboard, CSV, JSONL, schema, review queue, and PDF in {destination}.")
+    if not static_output:
+        print(f"Pinned bundle directory: {os.path.relpath(active)}")
+    if metrics is not None:
+        print(format_metrics(metrics))
+    return 0
+
+
+def _score(args: argparse.Namespace) -> int:
+    sources = read_jsonl(args.source) if args.source else None
+    metrics = evaluate(read_jsonl(args.predictions), read_jsonl(args.gold), sources=sources)
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        write_json(args.output, metrics)
+    print(format_metrics(metrics))
+    return 0
+
+
+def _collect(args: argparse.Namespace) -> int:
+    from .source import collect
+
+    collect(args.start, args.end, args.cache, args.output, args.manifest, limit=args.limit,
+            pacing_dir=args.pacing_dir, reviewed_names_path=args.reviewed_names)
+    return 0
+
+
+def _import_review(args: argparse.Namespace) -> int:
+    from .bundle import pin_bundle
+    from .review import import_decisions
+
+    predictions = args.predictions or (pin_bundle(Path("build")) / "letters.jsonl")
+    count = import_decisions(predictions, args.decisions, args.output, prior_audits=args.prior_audit)
+    print(f"Wrote {count} analyst decisions to {args.output}.")
+    return 0
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="docai", description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name, summary in (
+        ("demo", "Rebuild the complete frozen-data demo and evaluation"),
+        ("build", "Build artifacts from a specified source snapshot"),
+    ):
+        action = commands.add_parser(name, help=summary)
+        action.add_argument("--input", type=Path, default=SNAPSHOT, help="Source JSONL")
+        action.add_argument("--manifest", type=Path, default=MANIFEST, help="Source manifest JSON")
+        action.add_argument("--output", type=Path, help="Artifact directory (default: build)")
+        action.add_argument("--static", action="store_true", help="Publish an ordinary standalone static directory")
+        action.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD,
+                            help="Confidence cutoff for threshold-based review (default: %(default)s)")
+        action.add_argument("--topic-review", choices=("all", "threshold"), default="all",
+                            help="Review all theme fields or apply the confidence cutoff (default: %(default)s)")
+        action.add_argument("--report-month", metavar="YYYY-MM", help="Focus month for the trend PDF")
+        action.add_argument("--gold", type=Path, default=GOLD if name == "demo" else None,
+                            help="Source-checked evaluation JSONL")
+        if name == "build":
+            action.add_argument("--llm-model", help="Explicit local Ollama model for review suggestions")
+            action.add_argument("--review-audit", type=Path, help="Build a private dashboard from a review audit")
+        else:
+            action.set_defaults(llm_model=None, review_audit=None)
+        action.set_defaults(handler=_build)
+
+    score = commands.add_parser("evaluate", help="Score predictions against source-checked annotations")
+    score.add_argument("--predictions", type=Path, default=Path("build/letters.jsonl"))
+    score.add_argument("--gold", type=Path, default=GOLD)
+    score.add_argument("--source", type=Path, help="Matching source JSONL for a product-header baseline")
+    score.add_argument("--output", type=Path)
+    score.set_defaults(handler=_score)
+
+    review = commands.add_parser("import-review", help="Validate decisions and write a separate review audit")
+    review.add_argument("--predictions", type=Path, help="Predictions from the pinned generation used for the queue")
+    review.add_argument("--decisions", type=Path, action="append", required=True,
+                        help="Completed review queue CSV. Repeat to merge batches.")
+    review.add_argument("--prior-audit", type=Path, action="append", default=[],
+                        help="Existing audit JSONL to validate and retain. Repeat as needed.")
+    review.add_argument("--output", type=Path, required=True, help="New audit JSONL path")
+    review.set_defaults(handler=_import_review)
+
+    refresh = commands.add_parser("collect", help="Collect and cache public FDA letters")
+    refresh.add_argument("--start", type=date.fromisoformat, required=True, help="First issue date")
+    refresh.add_argument("--end", type=date.fromisoformat, required=True, help="Last issue date")
+    refresh.add_argument("--cache", type=Path, default=Path(".cache/fda"))
+    refresh.add_argument("--pacing-dir", type=Path, help="Shared project-local FDA host pacing directory")
+    refresh.add_argument("--reviewed-names", type=Path, help="Private reviewed-name configuration JSON")
+    refresh.add_argument("--output", type=Path, default=Path("build/source/fda_letters.jsonl"))
+    refresh.add_argument("--manifest", type=Path, default=Path("build/source/source_manifest.json"))
+    refresh.add_argument("--limit", type=int, default=120, help="Maximum letter targets")
+    refresh.set_defaults(handler=_collect)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = _parser()
+    args = parser.parse_args(argv)
+    try:
+        return args.handler(args)
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+        parser.exit(1, f"docai: {error}\n")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

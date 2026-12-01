@@ -1,0 +1,14 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using this metadata."
+title: "Warning Letter Workbench"
+type: software
+authors:
+  - family-names: "ByronLi0207"
+version: 1.0.0
+date-released: 2026-12-01
+license: MIT
+keywords:
+  - FDA warning letters
+  - regulatory intelligence
+  - information extraction
+  - human review

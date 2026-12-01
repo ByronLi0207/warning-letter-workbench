@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="description" content="Search a source-linked FDA warning letter snapshot, inspect field confidence and open the analyst review queue.">
+  <title>FDA warning letters | Warning Letter Workbench</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="data.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#archive">Skip to letter results</a>
+  <header class="masthead">
+    <div class="shell masthead-inner">
+      <a class="brand" href="index.html">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        Warning Letter Workbench
+      </a>
+      <nav class="exports" aria-label="Snapshot exports">
+        <a href="letters.csv" download>Download CSV</a>
+        <a class="button button-dark" href="trend-report.pdf" target="_blank" rel="noopener">Trend report <span aria-hidden="true">&#8599;</span></a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="overview" aria-labelledby="page-title">
+      <div class="overview-copy">
+        <p class="eyebrow"><span aria-hidden="true"></span> FDA archive snapshot</p>
+        <h1 id="page-title">FDA warning letters</h1>
+        <p id="snapshot-dates" class="snapshot-dates">Loading snapshot dates</p>
+        <dl class="metrics">
+          <div><dt>Letters</dt><dd id="metric-letters">&mdash;</dd></div>
+          <div><dt>With extracted 21 CFR citations</dt><dd id="metric-cited">&mdash;</dd></div>
+          <div><dt>Flagged letters</dt><dd id="metric-review">&mdash;</dd></div>
+        </dl>
+      </div>
+      <figure class="chart">
+        <figcaption>
+          <strong>Sampled letters by issue month</strong>
+          <span id="chart-focus"></span>
+        </figcaption>
+        <p class="chart-note" id="chart-denominator"></p>
+        <div class="chart-bars" id="chart-bars" aria-hidden="true"></div>
+        <ol class="sr-only" id="chart-data" aria-label="Monthly letter counts"></ol>
+        <div class="chart-years" id="chart-years" aria-hidden="true"></div>
+        <p class="chart-note" id="chart-note" hidden></p>
+      </figure>
+    </section>
+
+    <section id="archive" class="archive" aria-labelledby="archive-title" tabindex="-1">
+      <div class="archive-top">
+        <div>
+          <h2 id="archive-title">Letter archive</h2>
+          <p>Inspect extracted fields alongside their FDA source evidence.</p>
+          <p id="private-review-note" hidden></p>
+        </div>
+        <div class="archive-tabs" aria-label="Letter view">
+          <button type="button" id="mode-all" aria-pressed="true">All letters</button>
+          <button type="button" id="mode-review" aria-pressed="false">Review queue <span id="queue-count"></span></button>
+        </div>
+      </div>
+
+      <form class="filters" id="filters" role="search" aria-label="Filter warning letters">
+        <div class="filter">
+          <label for="company">Company</label>
+          <input id="company" name="company" type="search" placeholder="Search company name" autocomplete="off">
+        </div>
+        <div class="filter">
+          <label for="citation">21 CFR citation</label>
+          <input id="citation" name="citation" type="search" placeholder="e.g. 111.70" autocomplete="off">
+        </div>
+        <div class="filter">
+          <label for="category">Product category</label>
+          <select id="category" name="category"><option value="">All categories</option></select>
+        </div>
+        <div class="filter date-filter">
+          <label for="date-from">Issued from</label>
+          <input type="text" id="date-from" name="dateFrom" placeholder="YYYY-MM-DD" autocomplete="off" maxlength="10">
+        </div>
+        <div class="filter date-filter">
+          <label for="date-to">Issued through</label>
+          <input type="text" id="date-to" name="dateTo" placeholder="YYYY-MM-DD" autocomplete="off" maxlength="10">
+        </div>
+        <button type="reset" class="reset">Clear</button>
+        <div class="queue-filters" id="queue-filters" hidden>
+          <div class="filter">
+            <label for="review-field">Review field</label>
+            <select id="review-field" name="reviewField"><option value="">All fields</option></select>
+          </div>
+          <div class="filter">
+            <label for="review-reason">Routing reason</label>
+            <select id="review-reason" name="reviewReason"><option value="">All reasons</option></select>
+          </div>
+        </div>
+      </form>
+
+      <div class="result-tools">
+        <p id="result-status" role="status" aria-live="polite">Loading warning letters</p>
+        <span class="queue-order" id="queue-order" hidden>Lowest confidence first</span>
+        <div class="queue-exports" id="queue-exports" hidden>
+          <button type="button" id="review-export-filtered" class="review-export">Download filtered queue CSV</button>
+          <a href="review-queue.csv" class="review-export" download>Download full queue CSV</a>
+        </div>
+        <label class="sort-label" id="review-state-label" for="review-state" hidden>Review state
+          <select id="review-state">
+            <option value="">All states</option>
+            <option value="Accepted">Accepted</option>
+            <option value="Corrected">Corrected</option>
+            <option value="Unresolved">Unresolved</option>
+          </select>
+        </label>
+        <label class="sort-label" id="sort-label" for="sort">Sort by
+          <select id="sort">
+            <option value="date-desc">Newest issued</option>
+            <option value="date-asc">Oldest issued</option>
+            <option value="company">Company A to Z</option>
+            <option value="review">Most flagged fields</option>
+          </select>
+        </label>
+      </div>
+
+      <noscript><p class="empty">Enable JavaScript to explore the archive or download the CSV above.</p></noscript>
+      <div class="table-wrap">
+        <table id="result-table" role="table">
+          <caption class="sr-only" id="result-caption">Warning letters. Select a company to inspect source evidence.</caption>
+          <thead role="rowgroup">
+            <tr id="letter-headings" role="row">
+              <th scope="col" role="columnheader">Company / subject</th>
+              <th scope="col" role="columnheader">Product category</th>
+              <th scope="col" role="columnheader">21 CFR</th>
+              <th scope="col" role="columnheader">Issue date</th>
+              <th scope="col" role="columnheader">Review</th>
+            </tr>
+            <tr id="field-headings" role="row" hidden>
+              <th scope="col" role="columnheader">Company</th>
+              <th scope="col" role="columnheader">Field</th>
+              <th scope="col" role="columnheader">Extracted value</th>
+              <th scope="col" role="columnheader" aria-sort="ascending">Confidence</th>
+              <th scope="col" role="columnheader">Issue date</th>
+            </tr>
+          </thead>
+          <tbody id="results" role="rowgroup"></tbody>
+        </table>
+        <p id="empty-state" class="empty" hidden></p>
+        <div class="pager" id="pager" hidden>
+          <button id="prev" type="button" aria-label="Previous page">Previous</button>
+          <span id="page-indicator" aria-live="polite"></span>
+          <button id="next" type="button" aria-label="Next page">Next</button>
+        </div>
+      </div>
+    </section>
+    <footer class="site-footer">
+      <p>This snapshot describes collected letters. Consult the original FDA records for responses, closeouts and current status.</p>
+      <a href="https://www.fda.gov/inspections-compliance-enforcement-and-criminal-investigations/compliance-actions-and-activities/warning-letters">FDA warning letters archive <span aria-hidden="true">&#8599;</span></a>
+    </footer>
+  </main>
+  <dialog id="record-dialog" aria-labelledby="record-title">
+    <div class="dialog-head">
+      <div>
+        <p class="eyebrow"><span aria-hidden="true"></span> Letter review</p>
+        <h2 id="record-title"></h2>
+        <p id="record-summary"></p>
+      </div>
+      <form method="dialog"><button class="close" aria-label="Close letter details" autofocus>&times;</button></form>
+    </div>
+    <div class="dialog-body">
+      <a id="original-link" class="button button-dark" target="_blank" rel="noopener" hidden>Open FDA letter <span aria-hidden="true">&#8599;</span></a>
+      <p id="protected-source" class="field-meta" hidden>Source link withheld for privacy.</p>
+      <p class="confidence-note" id="confidence-note">Confidence reflects rule strength. Expand a field to see its evidence and method.</p>
+      <div id="record-fields"></div>
+    </div>
+  </dialog>
+</body>
+</html>
