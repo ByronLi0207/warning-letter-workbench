@@ -1,0 +1,30 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "warning-letter-workbench"
+version = "1.0.0"
+description = "An offline-first FDA warning letter extraction, review, and reporting workbench"
+requires-python = ">=3.11"
+license = "MIT"
+dependencies = [
+    "jsonschema>=4.23,<5",
+    "reportlab>=4.4,<5",
+]
+
+[project.scripts]
+docai = "docai.cli:main"
+
+[dependency-groups]
+dev = [
+    "pypdf>=6,<7",
+    "pytest>=8.3,<10",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["docai"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
