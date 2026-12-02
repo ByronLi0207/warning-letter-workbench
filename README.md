@@ -1,14 +1,14 @@
-# Warning Letter Workbench
+# Warning Letter Workbench: FDA warning letter extraction and review
 
-Warning Letter Workbench helps compliance analysts search FDA warning letters, trace extracted fields to source passages, and triage fields for review.
+<img src="docs/portfolio/cover.png" width="520" alt="Horizontal bar chart of 147 field review tasks with 119 for violation themes, 19 for citations and 9 for product category">
 
-<img src="docs/portfolio/cover.png" width="420" alt="Warning Letter Workbench dashboard with the monthly FDA sample chart and field review queue count">
+<sub>Figure 1. Field review tasks by type in the frozen sample of 119 FDA warning letters.</sub>
 
-The frozen demo exports **119 letter records** in [`docs/letters.jsonl`](docs/letters.jsonl) and **147 field review tasks** in [`docs/review-queue.csv`](docs/review-queue.csv).
+Warning Letter Workbench gives compliance analysts searchable records with source passages for extracted fields. The demo contains 119 public FDA warning letters and 147 field review tasks. The default policy queues all 119 violation-theme fields. [Letter records](docs/letters.jsonl) · [Field review queue](docs/review-queue.csv)
 
-### Run the demo
+## Installation and use
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) before running the demo.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run the demo from a local checkout.
 
 ```sh
 git clone https://github.com/ByronLi0207/warning-letter-workbench.git
@@ -16,7 +16,11 @@ cd warning-letter-workbench
 uv run --locked docai demo
 ```
 
-Open `build/index.html` in a browser. The [prebuilt dashboard](docs/index.html) also opens from a local checkout without setup.
+Open `build/index.html` in a browser. The [prebuilt dashboard](docs/index.html) opens from a local checkout without setup.
+
+[Source and method](#source-and-method) · [Evaluation](#evaluation) · [Limitations](#limitations) · [Test and cite](#test-and-cite)
+
+Rebuild the figure with `uv run --locked --with matplotlib==3.10.8 python docs/portfolio/make_cover.py`.
 
 ---
 
