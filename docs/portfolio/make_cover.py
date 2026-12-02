@@ -32,10 +32,6 @@ def main():
         subtitle=f"Field review tasks in the frozen sample of {letter_count} FDA warning letters",
         title_chars=64,
     )
-    # The bundled font supplies a bold face on every platform.
-    for text in fig.texts:
-        if text.get_fontweight() == "bold":
-            text.set_fontfamily("DejaVu Sans")
     bars = ax.barh([FIELD_NAMES[field] for field in fields], values, color=colors, height=0.42)
     ax.set_xlim(0, max(values) * 1.17)
     ax.set_xticks([])
