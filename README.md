@@ -1,5 +1,25 @@
 # Warning Letter Workbench
 
+Warning Letter Workbench helps compliance analysts search FDA warning letters, trace extracted fields to source passages, and triage fields for review.
+
+<img src="docs/portfolio/cover.png" width="420" alt="Warning Letter Workbench dashboard with the monthly FDA sample chart and field review queue count">
+
+The frozen demo exports **119 letter records** in [`docs/letters.jsonl`](docs/letters.jsonl) and **147 field review tasks** in [`docs/review-queue.csv`](docs/review-queue.csv).
+
+### Run the demo
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) before running the demo.
+
+```sh
+git clone https://github.com/ByronLi0207/warning-letter-workbench.git
+cd warning-letter-workbench
+uv run --locked docai demo
+```
+
+Open `build/index.html` in a browser. The [prebuilt dashboard](docs/index.html) also opens from a local checkout without setup.
+
+---
+
 Extract searchable records from public FDA Warning Letters and route fields for review. In the audited public release, 114 of 119 demo letters link directly to the FDA. The other five show redacted excerpts under opaque identifiers with their original links withheld. Dates and retained context can still allow linkage.
 
 To try the prebuilt dashboard from GitHub, choose **Code > Download ZIP**, extract the archive and open `docs/index.html` in a browser. The same files work offline after a local clone.
@@ -81,7 +101,7 @@ uv run --locked docai build \
 
 The collector honors FDA robots policy and its 30-second request interval. Collectors in the same project share host pacing across cache directories. An individual policy-denied URL is recorded as unavailable. An HTTP 403 or repeated HTTP 429 stops collection with the previous snapshot active. Use the same cache and arguments to resume. [FDA robots policy](https://www.fda.gov/robots.txt)
 
-The optional local Ollama adapter makes requests for queued theme fields with retained text. It sends up to 40 paragraphs per letter and 520 characters per paragraph. Start Ollama with a locally available model and run `uv run --locked docai build --llm-model MODEL --output build/model`. Proposals are stored separately in `topic_suggestions` with the model and paragraph. A failed request produces a per-letter `topic_backend_error`, with a failure count in the manifest. The ordinary extraction is still exported. [Ollama generate API](https://docs.ollama.com/api/generate)
+The optional local model adapter makes requests for queued theme fields with retained text. It sends up to 40 paragraphs per letter and 520 characters per paragraph. Start the local model server with an available model and run `uv run --locked docai build --llm-model MODEL --output build/model`. Proposals are stored separately in `topic_suggestions` with the model and paragraph. A failed request produces a per-letter `topic_backend_error`, with a failure count in the manifest. The ordinary extraction is still exported. [Local adapter configuration](docai/llm.py)
 
 ## Limitations
 
@@ -94,7 +114,7 @@ uv sync --locked
 bash scripts/ci.sh
 ```
 
-Cite the software using [CITATION.cff](CITATION.cff) and identify the source snapshot when reporting results. The code is [MIT licensed](LICENSE). FDA-source data follow the separate [data reuse notice](data/README.md). The repository location uses the owner placeholder `ByronLi0207`.
+Cite the software using [CITATION.cff](CITATION.cff) and identify the source snapshot when reporting results. The code is [MIT licensed](LICENSE). FDA-source data follow the separate [data reuse notice](data/README.md). The public repository is maintained under `ByronLi0207`.
 
 ## Development note
 
