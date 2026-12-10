@@ -11,7 +11,6 @@ const labels = {
 const byId = id => document.getElementById(id);
 const number = new Intl.NumberFormat("en-US");
 const percent = new Intl.NumberFormat("en-US", {style: "percent", maximumFractionDigits: 2});
-const monthName = new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
 const pageSize = 14;
 const archive = globalThis.DOCAI;
 const letterHeadings = ["Company / subject", "Product category", "21 CFR", "Issue date", "Review"];
@@ -35,10 +34,6 @@ function node(tag, text, className) {
   return element;
 }
 
-function formattedMonth(isoMonth) {
-  return monthName.format(new Date(isoMonth + "-01T00:00:00Z"));
-}
-
 function letterCount(count) {
   return number.format(count) + (count === 1 ? " letter" : " letters");
 }
@@ -53,42 +48,6 @@ function summarizeArchive(summary) {
   }
   byId("snapshot-dates").textContent = coverage + ".";
   byId("topic-review-note").hidden = summary.topic_review !== "all";
-  byId("chart-denominator").textContent = number.format(summary.dated_letters)
-    + " of " + number.format(summary.letters) + " sampled letters charted · "
-    + number.format(summary.undated_letters) + " undated";
-
-  const focus = summary.report_month;
-  const months = summary.months;
-  const firstJanuary = months.findIndex(([month]) => month.endsWith("-01"));
-  byId("chart-focus").textContent = focus
-    ? formattedMonth(focus) + " / " + letterCount(summary.report_count)
-    : "No counts available";
-  if (summary.latest_empty_complete_month) {
-    const note = byId("chart-note");
-    const boundaryMonth = summary.end_date?.slice(0, 7) === summary.latest_empty_complete_month;
-    note.textContent = formattedMonth(summary.latest_empty_complete_month)
-      + (boundaryMonth ? " ends the window with zero sampled letters." : " had zero sampled letters.");
-    note.hidden = false;
-  }
-  const maximum = Math.max(1, ...months.map(([, count]) => count));
-  const bars = byId("chart-bars");
-  const years = byId("chart-years");
-  const data = byId("chart-data");
-  months.forEach(([month, count], index) => {
-    const description = formattedMonth(month) + " / " + letterCount(count);
-    const bar = node("div", undefined, month === focus ? "chart-bar active" : "chart-bar");
-    bar.title = description;
-    const fill = node("i");
-    fill.style.height = (100 * count / maximum) + "%";
-    bar.append(fill);
-    bars.append(bar);
-    data.append(node("li", description));
-    if (month.endsWith("-01") || (index === 0 && (firstJanuary < 0 || firstJanuary / months.length > .09))) {
-      const label = node("span", month.slice(0, 4));
-      label.style.left = (100 * index / months.length) + "%";
-      years.append(label);
-    }
-  });
 }
 
 function normalized(value) {

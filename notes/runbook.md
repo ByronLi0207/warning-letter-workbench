@@ -67,6 +67,34 @@ An interruption or a host-wide block leaves the previous complete snapshot activ
 
 The sample overview uses the most recent complete month with sampled letters. The full chart includes every month in the observation window. Pass `--report-month YYYY-MM` to select another month in that window.
 
+## Make a posting-date handoff
+
+Save the rows from the [FDA Warning Letters list](https://www.fda.gov/inspections-compliance-enforcement-and-criminal-investigations/compliance-actions-and-activities/warning-letters) as a UTF-8 CSV. Include every row in the period you want to cover. Use `Posted Date`, `Letter Issue Date`, `Company Name`, `Issuing Office`, `Subject`, `Response Letter`, `Closeout Letter`, and `Warning Letter URL` as headers. The command accepts case and spacing differences and headers such as `posted_date`, `letter_date`, and `source_url`.
+
+Copy each company link address into `Warning Letter URL`. Use the FDA list's link addresses for public responses and closeouts. Leave their cells blank if the list has no link. The FDA site's XLSX download supplies cell text, so get the link addresses from the web list. Dates can use `2026-12-08`, `12/8/2026`, or `Dec 8, 2026`. Quote CSV values that contain commas. Blank rows are ignored.
+
+The [example CSV](../examples/fda-posted-example.csv) contains fictional letters and links. Run this from the repository root.
+
+```sh
+uv run docai posted --input examples/fda-posted-example.csv \
+  --start 2026-12-01 --end 2026-12-08 \
+  --subject CGMP --subject "Finished Pharmaceuticals" --output build/posted-week.csv
+```
+
+```text
+Selected 2 of 3 letters posted from 2026-12-01 through 2026-12-08 (5 input rows).
+Wrote build/posted-week.csv.
+```
+
+| Posted Date | Letter Issue Date | Posting Lag (days) | Warning Letter URL | Response Letter URL | Closeout Letter URL |
+| --- | --- | ---: | --- | --- | --- |
+| 2026-12-08 | 2026-12-03 | 5 | `https://example.org/letters/900002` | `https://example.org/responses/900002` | |
+| 2026-12-01 | 2026-11-24 | 7 | `https://example.org/letters/900001` | | `https://example.org/closeouts/900001` |
+
+The table is newest posting first. Both endpoints are included, and the lag is the number of calendar days from issue to posting. When the issue date is blank, the lag is blank. The file also records the company, office, subject, posting window, and subject terms.
+
+Leave out `--subject` to export every letter in the window. When given more than once, all terms must appear in the subject, ignoring case. Open the UTF-8 CSV in Excel or use `--output build/posted-week.xlsx` for a workbook with clickable links. To [collect the selected letters](#collect-a-list-of-fda-links), copy the `Warning Letter URL` values for real FDA letters into a text file, one link per line.
+
 ## Collect a list of FDA links
 
 Use a UTF-8 text file with one HTTPS FDA warning letter URL per line. Blank lines are ignored.

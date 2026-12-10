@@ -15,6 +15,7 @@ from .evaluate import evaluate, format_metrics
 from .export import _csv_lines, export_records, read_jsonl, write_json
 from .extract import DEFAULT_THRESHOLD, extract
 from .frame import manifest_window, validate_source_frame
+from .posted import posted_letters
 from .search import search_letters
 from .snapshot import FRAME
 
@@ -231,6 +232,17 @@ def _parser() -> argparse.ArgumentParser:
     search.add_argument("--output", action=_StoreOnce, type=Path,
                         help="Write to a .csv or .xlsx file instead of printing a table")
     search.set_defaults(handler=search_letters)
+
+    posted = commands.add_parser("posted", help="Export an FDA list by posting date")
+    posted.add_argument("--input", action=_StoreOnce, type=Path, required=True, help="FDA list CSV with links")
+    posted.add_argument("--start", action=_StoreOnce, required=True, metavar="YYYY-MM-DD",
+                        help="First posting date, inclusive")
+    posted.add_argument("--end", action=_StoreOnce, required=True, metavar="YYYY-MM-DD",
+                        help="Last posting date, inclusive")
+    posted.add_argument("--subject", action="append", default=[], metavar="TEXT",
+                        help="Require this text in the subject. Repeat to require all terms.")
+    posted.add_argument("--output", action=_StoreOnce, type=Path, required=True, help="Output .csv or .xlsx file")
+    posted.set_defaults(handler=posted_letters)
 
     refresh = commands.add_parser("collect", help="Collect and cache public FDA letters")
     refresh.add_argument("--start", type=date.fromisoformat, help="First issue date for archive collection")

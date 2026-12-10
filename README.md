@@ -35,6 +35,7 @@ Wrote matches.xlsx.
 | --- | --- | --- |
 | See the fixed directory for review files | Add `--details` to the original `demo` or `build` command | [Rebuild the bundled sample](notes/runbook.md#rebuild-the-bundled-sample) |
 | Collect up to 24 letters by issue date | `uv run docai collect --start 2026-10-01 --end 2026-11-30 --limit 24` | [Collect letters by date](notes/runbook.md#collect-letters-by-date) |
+| List letters posted in a week | `uv run docai posted --input examples/fda-posted-example.csv --start 2026-12-01 --end 2026-12-08 --output build/posted-week.csv` | [Make a posting-date handoff](notes/runbook.md#make-a-posting-date-handoff) |
 | Collect only the letters in a list of links | `uv run docai collect --urls examples/urls.txt` | [Collect a list of FDA links](notes/runbook.md#collect-a-list-of-fda-links) |
 | Check extraction against the reference labels after the demo | `uv run docai evaluate --source data/fda_letters.jsonl` | [Check extraction scores](notes/runbook.md#check-extraction-scores) |
 | Find a subsection in FDA infant formula warning letters | `docai collect`, `docai build`, then `docai search` | [Infant formula case](docs/case-infant-formula.md) |

@@ -108,7 +108,7 @@ def _table(rows: Iterable[dict[str, str]], status_column: str | None) -> None:
         print("  ".join(cell.ljust(width) for cell, width in zip(cells, widths)).rstrip())
 
 
-def _write_xlsx(path: Path, source: Path, header_line: int, headers: list[str], matches) -> None:
+def _write_xlsx(path: Path, source: Path, header_line: int, headers: list[str], matches, *, links=()) -> None:
     from xlsxwriter import Workbook
     from xlsxwriter.exceptions import XlsxWriterException
 
@@ -118,9 +118,18 @@ def _write_xlsx(path: Path, source: Path, header_line: int, headers: list[str], 
             rows = chain(((header_line, headers),), ((line, row.values()) for line, row in matches))
             for index, (line, cells) in enumerate(rows):
                 for column, value in enumerate(cells):
-                    status = sheet.write_string(index, column, value)
+                    if index and value and headers[column] in links:
+                        status = sheet.write_url(index, column, value)
+                    elif isinstance(value, int):
+                        status = sheet.write_number(index, column, value)
+                    else:
+                        status = sheet.write_string(index, column, value)
                     if status:
-                        reason = "cell text exceeds 32,767 characters" if status == -2 else "outside XLSX limits"
+                        reason = {
+                            -2: "cell text exceeds 32,767 characters",
+                            -3: "link exceeds 2,079 characters",
+                            -4: "sheet exceeds 65,530 links",
+                        }.get(status, "outside XLSX limits")
                         raise ValueError(
                             f"{source.name}: line {line}, column {headers[column]!r}: {reason}. "
                             "Shorten the input or export to CSV."

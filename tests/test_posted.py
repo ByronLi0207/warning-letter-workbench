@@ -1,0 +1,135 @@
+import codecs
+import csv
+from xml.etree import ElementTree
+from zipfile import ZipFile
+
+import pytest
+
+from docai.cli import main
+from docai.source import ORIGIN
+
+
+HEADERS = (
+    "Posted Date", "Letter Issue Date", "Company Name", "Issuing Office", "Subject",
+    "Response Letter", "Closeout Letter", "Warning Letter URL",
+)
+OUTPUT_HEADERS = [
+    "Posted Date", "Letter Issue Date", "Posting Lag (days)", "Company Name", "Issuing Office",
+    "Subject", "Warning Letter URL", "Response Letter URL", "Closeout Letter URL",
+    "Window Start", "Window End", "Subject Must Contain",
+]
+
+
+def write_input(path, rows):
+    with path.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerows(rows)
+
+
+def command(source, output, *options):
+    return ["posted", "--input", str(source), "--start", "2026-12-01", "--end", "2026-12-08",
+            "--output", str(output), *options]
+
+
+def test_posted_window_filters_by_posting_date_and_keeps_handoff_keys(tmp_path, capsys):
+    source = tmp_path / "fda.csv"
+    output = tmp_path / "handoff.csv"
+    first = "https://example.org/warning-letters/0002?ref=qa#open"
+    second = "https://example.org/warning-letters/0001"
+    response = "https://example.org/responses/0002"
+    closeout = "/media/0001/download"
+    subject = "CGMP/Finished Pharmaceuticals"
+    write_input(source, [
+        [], [" posted  DATE ", " Letter Issue Date ", "Company_Name", *HEADERS[3:], "Excerpt"],
+        [" 12/01/2026 ", "11/24/2026", "Example Ridge Lab", "CDER", subject, "", closeout, second, ""],
+        ["2026-11-30", "2026-11-28", "Example Outside Lab", "CDER", subject, "", "",
+         "https://example.org/warning-letters/0003", ""],
+        ["", "", "", "", "", "", "", "", ""],
+        ["Dec 8, 2026", "2026-12-03", "Example Aster Lab, QC", "CDER", "cgmp, Finished Pharmaceuticals",
+         response, "", first, "1,250 vials"],
+        ["2026-12-05", "", "Example River Lab", "CDER", "Finished Pharmaceuticals", "", "",
+         "https://example.org/warning-letters/0004", ""],
+        ["2026-12-09", "2026-12-01", "Example Late Lab", "CDER", subject, "", "",
+         "https://example.org/warning-letters/0005", ""],
+    ])
+
+    assert main(command(source, output, "--subject", "CGMP", "--subject", "Finished Pharmaceuticals")) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "Selected 2 of 3 letters posted from 2026-12-01 through 2026-12-08 (5 input rows).",
+        f"Wrote {output}.",
+    ]
+    assert output.read_bytes().startswith(codecs.BOM_UTF8)
+    with output.open(encoding="utf-8-sig", newline="") as handle:
+        reader = csv.DictReader(handle)
+        rows = list(reader)
+        assert reader.fieldnames == OUTPUT_HEADERS
+    assert [row["Warning Letter URL"] for row in rows] == [first, second]
+    assert [row["Posted Date"] for row in rows] == ["2026-12-08", "2026-12-01"]
+    assert [row["Letter Issue Date"] for row in rows] == ["2026-12-03", "2026-11-24"]
+    # Dec 8 - Dec 3 is 5 days. Nov 25 through Dec 1 is 7 calendar days.
+    assert [row["Posting Lag (days)"] for row in rows] == ["5", "7"]
+    assert [row["Company Name"] for row in rows] == ["Example Aster Lab, QC", "Example Ridge Lab"]
+    assert [row["Response Letter URL"] for row in rows] == [response, ""]
+    assert [row["Closeout Letter URL"] for row in rows] == ["", ORIGIN + closeout]
+    assert {tuple(row[key] for key in OUTPUT_HEADERS[-3:]) for row in rows} == {
+        ("2026-12-01", "2026-12-08", "CGMP | Finished Pharmaceuticals"),
+    }
+
+    assert main(command(source, output)) == 0
+    with output.open(encoding="utf-8-sig", newline="") as handle:
+        all_rows = list(csv.DictReader(handle))
+    assert len(all_rows) == 3
+    assert all_rows[1]["Letter Issue Date"] == all_rows[1]["Posting Lag (days)"] == ""
+    assert all_rows[1]["Subject Must Contain"] == ""
+
+    assert main(command(source, output, "--subject", "Unlisted subject")) == 0
+    with output.open(encoding="utf-8-sig", newline="") as handle:
+        assert list(csv.reader(handle)) == [OUTPUT_HEADERS]
+
+
+def test_posted_workbook_has_links_and_treats_input_as_text(tmp_path, capsys):
+    source = tmp_path / "fda.csv"
+    output = tmp_path / "handoff.xlsx"
+    letter = "https://example.org/letter/001"
+    response = "https://example.org/response/001"
+    closeout = "https://example.org/closeout/001"
+    headers = ["posted_date", "letter_date", "company", "issuing_office", "subject", "response_letter",
+               "closeout_letter", "source_url"]
+    write_input(source, [headers, ["2026-12-01", "2026-12-01", "=1+1", "CDER", "Sample", response, closeout, letter]])
+    assert main(command(source, output)) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "Selected 1 of 1 letter posted from 2026-12-01 through 2026-12-08 (1 input row).",
+        f"Wrote {output}.",
+    ]
+    with ZipFile(output) as workbook:
+        sheet = ElementTree.fromstring(workbook.read("xl/worksheets/sheet1.xml"))
+        relationships = ElementTree.fromstring(workbook.read("xl/worksheets/_rels/sheet1.xml.rels"))
+    assert {node.attrib["Target"] for node in relationships} == {letter, response, closeout}
+    assert not sheet.findall(".//{*}f")
+    assert sheet.find(".//{*}c[@r='C2']/{*}v").text == "0"
+    assert sheet.find(".//{*}c[@r='D2']/{*}is/{*}t").text == "=1+1"
+
+
+@pytest.mark.parametrize(("header", "row", "location", "repair"), [
+    (HEADERS[:-1], None, "line 1, column 'Warning Letter URL'", "Add it to the header"),
+    ((*HEADERS, "source_url"), None, "line 1, column 9", "one column"),
+    (HEADERS, ["02/30/2026", "", "Example Lab", "CDER", "QA", "", "", "https://example.org/1"],
+     "line 3, column 'Posted Date'", "YYYY-MM-DD"),
+    (HEADERS, ["2026-12-05", "", "Example Lab", "CDER", "QA", "", ""],
+     "line 3, column 'Warning Letter URL'", "Keep the column separator"),
+    (HEADERS, ["2026-12-05", "", "Example Lab", "CDER", "QA", "12/08/2026", "", "https://example.org/1"],
+     "line 3, column 'Response Letter URL'", "Copy the link address"),
+    (HEADERS, ["2026-12-05", "", "Example Lab", "CDER", "QA", "", "", ""],
+     "line 3, column 'Warning Letter URL'", "Copy the link address"),
+])
+def test_posted_reports_repairable_csv_locations(tmp_path, capsys, header, row, location, repair):
+    source = tmp_path / "fda.csv"
+    output = tmp_path / "handoff.csv"
+    write_input(source, [header, [], row] if row else [header])
+    output.write_text("prior report", encoding="utf-8")
+    with pytest.raises(SystemExit) as terminated:
+        main(command(source, output))
+    assert terminated.value.code == 1
+    assert f"fda.csv: {location}:" in capsys.readouterr().err
+    assert output.read_text(encoding="utf-8") == "prior report"
+

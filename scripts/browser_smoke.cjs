@@ -348,13 +348,11 @@ async function main() {
       const denominator = `${records.length.toLocaleString("en-US")} of ${manifest.population_size.toLocaleString("en-US")}`;
       assert((await page.locator("#snapshot-dates").textContent()).includes(denominator), "Sample coverage is missing.");
     }
-    assert(await page.locator("#result-table").evaluate(table =>
-      Boolean(table.compareDocumentPosition(document.querySelector(".chart")) & Node.DOCUMENT_POSITION_FOLLOWING)),
-    "The results table should precede the sample chart.");
-    const dated = records.filter(record => record.fields.letter_date.value).length;
-    assert.equal(await page.locator("#chart-denominator").textContent(),
-      `${dated.toLocaleString("en-US")} of ${records.length.toLocaleString("en-US")} sampled letters charted · `
-      + `${(records.length - dated).toLocaleString("en-US")} undated`);
+    assert.equal(await page.getByText("Sampled letters by issue month", { exact: true }).count(), 0,
+      "Monthly sample counts belong in the sample overview PDF.");
+    const overview = page.getByRole("link", { name: "Sample overview (PDF)", exact: true });
+    assert(await overview.isVisible(), "The sample overview must remain available.");
+    assert.equal(await overview.getAttribute("href"), "sample-overview.pdf");
     if (manifest.analyst_review) {
       await checkPrivateReview(page);
       assert.deepEqual(pageErrors, [], "Private review raised an unhandled browser error.");

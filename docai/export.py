@@ -154,8 +154,8 @@ def csv_filter_text(value: str) -> str:
     return value
 
 
-def _write_csv(path: Path, headers: list[str], rows) -> None:
-    with path.open("w", encoding="utf-8", newline="") as handle:
+def _write_csv(path: Path, headers: list[str], rows, *, encoding: str = "utf-8") -> None:
+    with path.open("w", encoding=encoding, newline="") as handle:
         handle.writelines(_csv_lines(chain((headers,), rows)))
 
 
