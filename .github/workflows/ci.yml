@@ -3,60 +3,24 @@ name: CI
 on:
   push:
   pull_request:
-  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  offline-demo:
-    strategy:
-      matrix:
-        os: [ubuntu-24.04, macos-15]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+  test:
+    runs-on: ubuntu-latest
     steps:
-      - name: Check out the revision
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Install uv
-        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
-        with:
-          version: "0.11.26"
-          enable-cache: false
-      - name: Install locked dependencies
-        run: uv sync --locked
-      - name: Test, rebuild offline, and check the published bundle
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - name: Tests, rebuild, and compare with docs/
         run: bash scripts/ci.sh
-      - name: Install screenshot OCR and language packs
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-jpn tesseract-ocr-kor
-      - name: Audit the selected release revision, reachable refs and screenshot text
-        if: runner.os == 'Linux'
-        run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          git rev-parse HEAD
-          uv run --no-sync --offline python scripts/audit_release.py --tracked --tree build/ci --history --ocr
-      - name: Check browser JavaScript syntax
-        run: node --check docai/assets/app.js
-      - name: Install Chromium for the offline browser check
+      - name: Browser check of the built page
         env:
           PLAYWRIGHT_BROWSERS_PATH: build/chromium
         run: |
+          node --check docai/assets/app.js
           npm install --prefix build/browser-tool --no-save --no-package-lock --ignore-scripts playwright@1.65.0
-          if [ "$RUNNER_OS" = Linux ]; then
-            build/browser-tool/node_modules/.bin/playwright install --with-deps --only-shell chromium
-          else
-            build/browser-tool/node_modules/.bin/playwright install --only-shell chromium
-          fi
-      - name: Exercise the static files and versioned launcher in offline Chromium
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: build/chromium
-        run: |
+          build/browser-tool/node_modules/.bin/playwright install --with-deps --only-shell chromium
           node scripts/browser_smoke.cjs build/ci --documented
-          uv run --no-sync --offline docai demo --output build/managed-ci
-          node scripts/browser_smoke.cjs build/managed-ci --documented

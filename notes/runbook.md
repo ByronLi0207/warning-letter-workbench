@@ -1,6 +1,6 @@
 # Analyst runbook
 
-## Rebuild the portfolio snapshot
+## Rebuild the bundled sample
 
 1. Install uv and use Python 3.11 or newer. Use macOS or Linux for source collection and the full test suite, both of which use POSIX file locking.
 2. From the repository root, run `uv run --locked docai demo`.
