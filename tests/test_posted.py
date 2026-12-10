@@ -15,8 +15,8 @@ HEADERS = (
     "Response Letter", "Closeout Letter", "Warning Letter URL",
 )
 OUTPUT_HEADERS = [
-    "Posted Date", "Letter Issue Date", "Posting Lag (days)", "Company Name", "Issuing Office",
-    "Subject", "Warning Letter URL", "Response Letter URL", "Closeout Letter URL",
+    "Posted Date", "Letter Issue Date", "Company Name", "Issuing Office", "Subject",
+    "Warning Letter URL", "Response Letter URL", "Closeout Letter URL", "Posting Lag (days)",
 ]
 
 
@@ -91,8 +91,8 @@ def test_posted_csv_omits_empty_columns_and_preserves_zero_lag(tmp_path):
     assert main(command(source, output)) == 0
     with output.open(encoding="utf-8-sig", newline="") as handle:
         assert list(csv.reader(handle)) == [
-            ["Posted Date", "Letter Issue Date", "Posting Lag (days)", "Company Name", "Warning Letter URL"],
-            ["2026-12-04", "2026-12-04", "0", "Example Lab", "https://example.org/letter/001"],
+            ["Posted Date", "Letter Issue Date", "Company Name", "Warning Letter URL", "Posting Lag (days)"],
+            ["2026-12-04", "2026-12-04", "Example Lab", "https://example.org/letter/001", "0"],
         ]
 
 
@@ -129,10 +129,10 @@ def test_posted_workbook_has_links_typed_dates_and_notes(tmp_path, capsys):
         style = styles.find("{*}cellXfs")[int(cell.attrib["s"])]
         date_format = styles.find(f".//{{*}}numFmt[@numFmtId='{style.attrib['numFmtId']}']")
         assert date_format.attrib["formatCode"] == "yyyy-mm-dd"
-    assert sheet.find(".//{*}c[@r='C2']/{*}v").text == "0"
-    assert sheet.find(".//{*}c[@r='D2']/{*}is/{*}t").text == "=1+1"
+    assert sheet.find(".//{*}c[@r='C2']/{*}is/{*}t").text == "=1+1"
+    assert sheet.find(".//{*}c[@r='I2']/{*}v").text == "0"
     assert sheet.find(".//{*}c[@r='B3']") is None
-    assert sheet.find(".//{*}c[@r='C3']") is None
+    assert sheet.find(".//{*}c[@r='I3']") is None
     assert [cell.text for cell in notes.findall(".//{*}t")] == [
         "Posting window", "2026-12-01 through 2026-12-08",
         "Subject must contain all", "Sample | QA",

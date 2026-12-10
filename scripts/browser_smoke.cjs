@@ -350,8 +350,9 @@ async function main() {
     }
     assert.equal(await page.getByText("Sampled letters by issue month", { exact: true }).count(), 0,
       "Monthly sample counts belong in the sample overview PDF.");
-    const overview = page.getByRole("link", { name: "Sample overview (PDF)", exact: true });
-    assert(await overview.isVisible(), "The sample overview must remain available.");
+    const overview = page.locator("#snapshot-dates + p")
+      .getByRole("link", { name: "Sample overview (PDF)", exact: true });
+    assert(await overview.isVisible(), "The sample overview link belongs next to the sample coverage.");
     assert.equal(await overview.getAttribute("href"), "sample-overview.pdf");
     if (manifest.analyst_review) {
       await checkPrivateReview(page);

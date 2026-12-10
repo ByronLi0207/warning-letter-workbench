@@ -91,16 +91,18 @@ Wrote build/device-week.xlsx.
 
 The workbook lists the December 2–8 posting window and the `Medical Device` subject filter on its Notes sheet. Lag counts calendar days from issue to posting.
 
-| Company | Posted date | Lag (days) | Links |
-| --- | --- | ---: | --- |
-| Example Linden Device Lab | 2026-12-08 | 42 | [Letter](https://example.org/letters/910001), [Response](https://example.org/responses/910001) |
-| Example Wren Device Lab | 2026-12-02 | 2 | [Letter](https://example.org/letters/910003), [Closeout](https://example.org/closeouts/910003) |
+| Company and links | Posted date | Issue date | Lag |
+| --- | --- | --- | ---: |
+| [Example Linden Device Lab](https://example.org/letters/910001) · [Response](https://example.org/responses/910001) | 2026-12-08 | 2026-10-27 | 42 |
+| [Example Wren Device Lab](https://example.org/letters/910003) · [Closeout](https://example.org/closeouts/910003) | 2026-12-02 | 2026-11-30 | 2 |
 
 ## Make a posting-date handoff
 
-Save the rows from the [FDA Warning Letters list](https://www.fda.gov/inspections-compliance-enforcement-and-criminal-investigations/compliance-actions-and-activities/warning-letters) as a UTF-8 CSV. Include every row in the period you want to cover. Use `Posted Date`, `Letter Issue Date`, `Company Name`, `Issuing Office`, `Subject`, `Response Letter`, `Closeout Letter`, and `Warning Letter URL` as headers. The command accepts case and spacing differences and headers such as `posted_date`, `letter_date`, and `source_url`.
+Use the CSV from [Prepare a saved FDA list](#prepare-a-saved-fda-list) as input to `posted`.
 
-Copy each company link address into `Warning Letter URL`. Use the FDA list's link addresses for public responses and closeouts. Leave their cells blank if the list has no link. The FDA site's XLSX download supplies cell text, so get the link addresses from the web list. Dates can use `2026-12-08`, `12/8/2026`, or `Dec 8, 2026`. Quote CSV values that contain commas. Blank rows are ignored.
+If you already have a UTF-8 CSV for the full period, include `Posted Date`, `Company Name`, and `Warning Letter URL`. You can also include `Letter Issue Date`, `Issuing Office`, `Subject`, `Response Letter URL`, and `Closeout Letter URL`. Headers such as `posted_date`, `letter_date`, and `source_url` also work. The FDA site's XLSX download contains only cell text. For missing link addresses, use the web list.
+
+Dates can use `2026-12-08`, `12/8/2026`, or `Dec 8, 2026`. Quote CSV values that contain commas. Blank rows are ignored.
 
 The [example CSV](../examples/fda-posted-example.csv) contains fictional letters and links. This example uses a custom range and two subject terms. Run it from the repository root.
 
@@ -115,16 +117,16 @@ Selected 2 of 3 letters posted from 2026-12-01 through 2026-12-08 (5 input rows)
 Wrote build/posted-range.csv.
 ```
 
-| Posted date | Issue date | Lag (days) | Links |
-| --- | --- | ---: | --- |
-| 2026-12-08 | 2026-12-03 | 5 | [Letter](https://example.org/letters/900002), [Response](https://example.org/responses/900002) |
-| 2026-12-01 | 2026-11-24 | 7 | [Letter](https://example.org/letters/900001), [Closeout](https://example.org/closeouts/900001) |
+| Company and links | Posted date | Issue date | Lag |
+| --- | --- | --- | ---: |
+| [Example Aster Lab, LLC](https://example.org/letters/900002) · [Response](https://example.org/responses/900002) | 2026-12-08 | 2026-12-03 | 5 |
+| [Example Ridge Lab](https://example.org/letters/900001) · [Closeout](https://example.org/closeouts/900001) | 2026-12-01 | 2026-11-24 | 7 |
 
 The newest posting comes first. Both dates in the range are included. For a weekly run, use seven days such as December 2 through 8. Start the next week on December 9. Lag counts calendar days from issue to posting and stays blank when the issue date is missing.
 
 Leave out `--subject` to export every letter in the range. When given more than once, all terms must appear in the subject, ignoring case.
 
-Use the UTF-8 CSV for reuse. It skips columns that are blank across all exported letters. If no letters match, it writes the standard header. Use `--output build/posted-range.xlsx` to share a workbook with sortable date cells and clickable links. The Notes sheet lists the date range and subject terms once.
+Use the UTF-8 CSV for reuse. Use `--output build/posted-range.xlsx` to share a workbook with sortable date cells and clickable links. The Notes sheet lists the date range and subject terms once. Both formats omit columns that are blank across all exported letters and keep the standard header when no letters match.
 
 To [collect the selected letters](#collect-a-list-of-fda-links), copy the `Warning Letter URL` values for real FDA letters into a text file, one link per line.
 

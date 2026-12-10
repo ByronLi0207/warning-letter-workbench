@@ -29,7 +29,7 @@ REQUIRED_COLUMNS = ("Posted Date", "Company Name", "Warning Letter URL")
 LINK_COLUMNS = ("Warning Letter URL", "Response Letter URL", "Closeout Letter URL")
 DATE_COLUMNS = ("Posted Date", "Letter Issue Date")
 OUTPUT_COLUMNS = [
-    *DATE_COLUMNS, "Posting Lag (days)", "Company Name", "Issuing Office", "Subject", *LINK_COLUMNS,
+    *DATE_COLUMNS, "Company Name", "Issuing Office", "Subject", *LINK_COLUMNS, "Posting Lag (days)",
 ]
 HEADER_NAMES = {
     name: label
@@ -128,9 +128,12 @@ def posted_letters(args: Namespace) -> int:
             row["Posting Lag (days)"] = (posted - issued).days if issued else None
             for label in LINK_COLUMNS:
                 row[label] = _link(row[label], f"{where} {label!r}", allow_blank=label != "Warning Letter URL")
-            matches.append((line, {label: row[label] for label in OUTPUT_COLUMNS}))
+            matches.append((line, row))
 
     matches.sort(key=lambda match: match[1]["Posted Date"], reverse=True)
+    output_columns = [label for label in OUTPUT_COLUMNS
+                      if not matches or any(row[label] not in (None, "") for _, row in matches)]
+    matches = [(line, {label: row[label] for label in output_columns}) for line, row in matches]
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".docai-posted-", dir=output.parent) as temporary:
         staged = Path(temporary) / output.name
@@ -139,13 +142,10 @@ def posted_letters(args: Namespace) -> int:
                 ("Posting window", f"{start} through {end}"),
                 ("Subject must contain all", " | ".join(terms) if terms else "No filter"),
             )
-            _write_xlsx(staged, source, header_line, OUTPUT_COLUMNS, matches,
+            _write_xlsx(staged, source, header_line, output_columns, matches,
                         links=LINK_COLUMNS, dates=DATE_COLUMNS, notes=notes)
         else:
-            columns = [label for label in OUTPUT_COLUMNS
-                       if not matches or any(row[label] not in (None, "") for _, row in matches)]
-            _write_csv(staged, columns, ([row[label] for label in columns] for _, row in matches),
-                       encoding="utf-8-sig")
+            _write_csv(staged, output_columns, (row.values() for _, row in matches), encoding="utf-8-sig")
         staged.replace(output)
 
     letter_noun = "letter" if in_window == 1 else "letters"

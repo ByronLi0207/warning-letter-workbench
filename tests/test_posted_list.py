@@ -60,8 +60,12 @@ def test_saved_pages_keep_links_and_produce_a_posted_workbook(tmp_path, capsys):
         sheet = ElementTree.fromstring(book.read("xl/worksheets/sheet1.xml"))
         relationships = ElementTree.fromstring(book.read("xl/worksheets/_rels/sheet1.xml.rels"))
     assert len(sheet.findall(".//{*}row")) == 2
+    assert [cell.text for cell in sheet.findall(".//{*}row[@r='1']/{*}c/{*}is/{*}t")] == [
+        "Posted Date", "Letter Issue Date", "Company Name", "Issuing Office", "Subject",
+        "Warning Letter URL", "Response Letter URL", "Posting Lag (days)",
+    ]
     # Oct 28-31 (4), all of November (30) and Dec 1-8 (8) are 42 calendar days.
-    assert sheet.find(".//{*}c[@r='C2']/{*}v").text == "42"
+    assert sheet.find(".//{*}c[@r='H2']/{*}v").text == "42"
     assert {node.attrib["Target"] for node in relationships} == {original, response}
 
 
