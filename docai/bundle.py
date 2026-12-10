@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ctypes
+import hashlib
+import json
 import os
 import sys
 import tempfile
@@ -17,6 +19,25 @@ _LEGACY_FILES = _REQUIRED | {
     ".nojekyll", "app.js", "data.js", "letter.schema.json", "letters.csv", "metrics.json",
     "review-queue.csv", "review-audit.jsonl", "styles.css", "sample-overview.pdf", "trend-report.pdf", FRAME,
 }
+_STATIC_CORE = _REQUIRED | {
+    ".nojekyll", "app.js", "data.js", "letter.schema.json", "letters.csv", "review-queue.csv", "styles.css",
+}
+_STATIC_REPORTS = {
+    "sample-overview.pdf": b"/Title (FDA warning letter sample overview)",
+    "trend-report.pdf": b"/Title (Trend report | Warning Letter Workbench)",
+}
+
+
+def validate_bundle_output(output: Path) -> Path:
+    """Resolve the output and keep staging and publication outside the version store."""
+    resolved = output.resolve()
+    if (_STATE in output.parts or _STATE in output.parent.resolve().parts
+            or _STATE in resolved.parts):
+        raise ValueError(
+            f"{output}: Destination is inside the immutable .docai-bundles generation store. "
+            "Choose a separate output directory."
+        )
+    return resolved
 
 
 def pin_bundle(output: Path) -> Path:
@@ -127,13 +148,64 @@ def _exchange_directories(first: Path, second: Path) -> None:
         raise OSError(code, f"Atomic static bundle exchange failed: {os.strerror(code)}", str(second))
 
 
-def _static_publication(staging: Path, output: Path, files: dict[str, bytes]) -> Path:
+def _is_generated_static(output: Path, names: set[str]) -> bool:
+    from .export import letters_csv_lines, read_jsonl, review_queue_csv_lines, review_queue_rows
+
+    def read(name: str) -> str:
+        return (output / name).read_text(encoding="utf-8")
+
+    reports = names & _STATIC_REPORTS.keys()
+    if not _STATIC_CORE <= names or len(reports) != 1:
+        return False
+    try:
+        manifest = json.loads(read("source-manifest.json"))
+        records = read_jsonl(output / "letters.jsonl")
+        dashboard = json.loads(read("data.js").removeprefix("globalThis.DOCAI = ").removesuffix(";\n"))
+        report, = reports
+        pdf = (output / report).read_bytes()
+        if "metrics.json" in names:
+            metrics = json.loads(read("metrics.json"))
+            if not (0 < metrics["letters"] <= len(records) and metrics["fields"]
+                    and metrics["review_threshold"] == manifest["review_threshold"]
+                    and metrics["topic_review"] == manifest["topic_review"]):
+                return False
+        queue = review_queue_rows(records)
+        return (
+            bool(records)
+            and manifest["extracted_documents"] == len(records)
+            and manifest["review_fields"] == len(queue)
+            and dashboard["records"] == records
+            and pdf.startswith(b"%PDF-") and _STATIC_REPORTS[report] in pdf
+            and "<title>FDA warning letters | Warning Letter Workbench</title>" in read("index.html")
+            and "globalThis.DOCAI" in read("app.js") and ".masthead" in read("styles.css")
+            and not (output / ".nojekyll").read_bytes()
+            and json.loads(read("letter.schema.json"))["title"] == "Warning Letter Workbench record"
+            and (output / "letters.csv").read_bytes() == "".join(letters_csv_lines(records)).encode("utf-8")
+            and (output / "review-queue.csv").read_bytes() == "".join(review_queue_csv_lines(queue)).encode("utf-8")
+            and (FRAME not in names or hashlib.sha256((output / FRAME).read_bytes()).hexdigest()
+                 == manifest.get("population_sha256"))
+        )
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
+
+
+def _static_publication(staging: Path, output: Path) -> Path:
     if staging.resolve().is_relative_to(output):
         raise ValueError("Stage a static generation outside its existing output directory.")
     if output.is_dir():
-        if any(path.name not in files.keys() | _LEGACY_FILES or path.is_symlink() or not path.is_file()
-               for path in output.iterdir()):
-            raise ValueError("The static destination contains unrelated files or a managed bundle.")
+        entries = sorted(output.iterdir())
+        generated_names = _STATIC_CORE | _STATIC_REPORTS.keys() | {"metrics.json", FRAME}
+        for path in entries:
+            if path.name not in generated_names or path.is_symlink() or not path.is_file():
+                raise ValueError(
+                    f"{os.path.relpath(output)}: {path.name} is unrelated or part of a managed bundle. "
+                    "Choose an empty output directory."
+                )
+        if entries and not _is_generated_static(output, {path.name for path in entries}):
+            raise ValueError(
+                f"{os.path.relpath(output)}: The destination contains unrelated files or has unknown bundle provenance. "
+                "Choose an empty output directory."
+            )
         _exchange_directories(staging, output)
     else:
         staging.replace(output)
@@ -144,6 +216,7 @@ def publish_bundle(staging: Path, output: Path, *, static: bool = False) -> Path
     """Publish a staged bundle, returning its immutable path in managed mode."""
     import fcntl
 
+    validate_bundle_output(output)
     output = output.parent.resolve() / output.name
     files = _read_staging(staging)
     lock_directory = output.parent / ".cache" / "docai-bundle-locks"
@@ -153,5 +226,5 @@ def publish_bundle(staging: Path, output: Path, *, static: bool = False) -> Path
         if output.is_symlink() or (output.exists() and not output.is_dir()):
             raise ValueError("Choose a regular directory for the bundle.")
         if static:
-            return _static_publication(staging, output, files)
+            return _static_publication(staging, output)
         return _managed_publication(output, files)

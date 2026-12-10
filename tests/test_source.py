@@ -216,8 +216,8 @@ def test_response_cache_resumes_across_instances(tmp_path, monkeypatch):
     def download(client, url, delay):
         downloads.append((url, delay))
         if url == source.ROBOTS_URL:
-            return b'User-Agent: *\nCrawl-delay: 45\n'
-        return b'<main>Archived letter</main>'
+            return b'User-Agent: *\nCrawl-delay: 45\n', url
+        return b'<main>Archived letter</main>', url
 
     monkeypatch.setattr(source.FDAClient, '_download', download)
     client = source.FDAClient(tmp_path)
@@ -264,17 +264,17 @@ def test_collect_writes_available_bodies_provenance_and_missing_sources(tmp_path
     def download(client, url, delay):
         downloads.append(url)
         if url == source.ROBOTS_URL:
-            return b'User-Agent: *\nCrawl-delay: 30\n'
+            return b'User-Agent: *\nCrawl-delay: 30\n', url
         if url == source.ARCHIVE_URL:
-            return archive
+            return archive, url
         if 'datatables/views/ajax?' in url:
-            return json.dumps(page).encode()
+            return json.dumps(page).encode(), url
         if url == LETTER_URL:
-            return document
+            return document, url
         if url == blocked_url:
             raise source.CrawlPolicyError('Rejected redirect')
         assert url == missing_url
-        return b'<div role="main">Download PDF.</div>'
+        return b'<div role="main">Download PDF.</div>', url
 
     monkeypatch.setattr(source.FDAClient, '_download', download)
     cache = tmp_path / 'cache'

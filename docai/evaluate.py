@@ -167,7 +167,7 @@ def format_metrics(result: dict) -> str:
         return "n/a" if value is None else f"{value:.1%}"
 
     lines = [
-        f"Gold evaluation: {result['letters']} letters",
+        f"Comparison with {result['letters']} provisional references",
         f"{'Field':<14} {'Precision':>9} {'Recall':>8} {'Exact':>8} {'Routed':>8} {'TP/FP/FN':>11}",
     ]
     for name, row in result["fields"].items():

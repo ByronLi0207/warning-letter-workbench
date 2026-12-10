@@ -1,9 +1,15 @@
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from shutil import copytree
 from threading import Barrier
 
 import pytest
 
 from docai import bundle
+from docai.cli import main
+
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def staging(parent, value, *, metrics=True, overview="sample-overview.pdf"):
@@ -92,7 +98,9 @@ def test_launcher_update_creates_new_version_without_modifying_old_generation(tm
 
 
 def test_static_exchange_keeps_prior_tree_on_interrupt(tmp_path, monkeypatch):
-    output = staging(tmp_path, "previous", overview="trend-report.pdf")
+    output = tmp_path / "previous"
+    copytree(ROOT / "docs", output)
+    original = {artifact.name: artifact.read_bytes() for artifact in output.iterdir()}
     pending = staging(tmp_path, "new", metrics=False)
     exchange = bundle._exchange_directories
 
@@ -102,14 +110,12 @@ def test_static_exchange_keeps_prior_tree_on_interrupt(tmp_path, monkeypatch):
     monkeypatch.setattr(bundle, "_exchange_directories", interrupt)
     with pytest.raises(KeyboardInterrupt):
         bundle.publish_bundle(pending, output, static=True)
-    assert (output / "letters.jsonl").read_text() == "previous"
-    assert (output / "metrics.json").read_text() == "previous"
+    assert {artifact.name: artifact.read_bytes() for artifact in output.iterdir()} == original
     monkeypatch.setattr(bundle, "_exchange_directories", exchange)
     assert bundle.publish_bundle(pending, output, static=True) == output
     assert (output / "letters.jsonl").read_text() == "new"
     assert (output / "index.html").read_text() == "new"
     assert not (output / "metrics.json").exists()
-    assert not (output / "trend-report.pdf").exists()
     assert (output / "sample-overview.pdf").read_text() == "new"
     assert all(not artifact.is_symlink() for artifact in output.iterdir())
 
@@ -122,6 +128,75 @@ def test_static_exchange_refuses_to_replace_unrelated_files(tmp_path):
         bundle.publish_bundle(pending, output, static=True)
     assert (output / "letters.jsonl").read_text() == "previous"
     assert (output / "operator-notes.txt").read_text() == "keep"
+
+
+@pytest.mark.parametrize("existing_bundle", [False, True], ids=["standalone-csv", "modified-bundle"])
+def test_static_exchange_preserves_a_ledger_named_letters_csv(tmp_path, existing_bundle):
+    output = tmp_path / "output"
+    if existing_bundle:
+        copytree(ROOT / "docs", output)
+    else:
+        output.mkdir()
+    ledger = b"QA disposition,internal notes\nSupplier pending,hold\n"
+    (output / "letters.csv").write_bytes(ledger)
+    pending = staging(tmp_path, "new")
+    (pending / "letters.csv").write_text("replacement", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="unrelated"):
+        bundle.publish_bundle(pending, output, static=True)
+
+    assert (output / "letters.csv").read_bytes() == ledger
+
+
+@pytest.mark.parametrize("name", ["metrics.json", "review-audit.jsonl"])
+def test_static_exchange_preserves_unrelated_json_in_a_bundle(tmp_path, name):
+    output = tmp_path / "output"
+    copytree(ROOT / "docs", output)
+    data = b'{"internal notes": "Supplier pending"}\n'
+    (output / name).write_bytes(data)
+    pending = staging(tmp_path, "new")
+
+    with pytest.raises(ValueError, match="unrelated"):
+        bundle.publish_bundle(pending, output, static=True)
+
+    assert (output / name).read_bytes() == data
+
+
+@pytest.mark.parametrize("nested", [False, True], ids=["pinned-path", "nested-alias"])
+def test_build_refuses_outputs_in_pinned_generations(tmp_path, nested, capsys):
+    output = tmp_path / "output"
+    assert main(["demo", "--output", str(output)]) == 0
+    version = bundle.pin_bundle(output)
+    original = {file.name: file.read_bytes() for file in version.iterdir()}
+    destination = version
+    options = []
+    if nested:
+        alias = tmp_path / "alias"
+        alias.symlink_to(version, target_is_directory=True)
+        destination = alias / "subdirectory" / "output"
+        options = ["--static"]
+
+    with pytest.raises(SystemExit) as error:
+        main(["demo", "--topic-review", "threshold", "--output", str(destination), *options])
+
+    assert error.value.code == 1
+    assert "immutable" in capsys.readouterr().err
+    assert bundle.pin_bundle(output) == version
+    assert all(file.is_file() and not file.is_symlink() for file in version.iterdir())
+    assert {file.name: file.read_bytes() for file in version.iterdir()} == original
+
+
+def test_bundle_publisher_refuses_to_publish_into_a_pinned_generation(tmp_path):
+    output = tmp_path / "output"
+    version = bundle.publish_bundle(staging(tmp_path, "previous"), output)
+    pending = staging(tmp_path, "new")
+
+    with pytest.raises(ValueError, match="immutable"):
+        bundle.publish_bundle(pending, version)
+
+    assert not (version / ".docai-bundles").exists()
+    assert not (version / "letters.jsonl").is_symlink()
+    assert (version / "letters.jsonl").read_text() == "previous"
 
 
 def test_managed_publish_can_recover_an_incomplete_legacy_build(tmp_path):

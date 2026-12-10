@@ -27,7 +27,7 @@ To open the example citation, append `#record=0b326c0c6e679768&field=cfr` to the
 
 For a repeat build from installed dependencies, run `uv run --no-sync --offline docai demo`. For a clean verification, follow `uv sync --locked` with `bash scripts/ci.sh`.
 
-Build outputs activate together. Add `--details` to the original `demo` or `build` command to print the pinned directory for files from that run. Use `--static` to create a flat directory for viewing or copying as a standalone bundle.
+Build outputs activate together. Add `--details` to the original `demo` or `build` command to print the pinned directory for files from that run. Use `--static` for an empty directory or to rebuild an existing generated static bundle. Keep analyst files in a separate directory.
 
 The demo prints:
 
@@ -47,9 +47,25 @@ uv run docai build --input build/source/fda_letters.jsonl \
   --output build/refresh --report-month 2026-11
 ```
 
-The collector follows fda.gov's robots policy and waits at least 30 seconds between requests. A fresh collection of 24 letters takes about 14 minutes or longer, including the archive pages. Run the same command to resume after an interruption. Use a new `--cache` directory to fetch an updated archive.
+The collector follows fda.gov's robots policy and waits at least 30 seconds between requests. A fresh collection of 24 letters takes about 14 minutes or longer, including the archive pages.
 
-See [Triage fields](#triage-fields) to merge reviewed decisions into a private build.
+### Refresh from FDA
+
+For a new archive snapshot, add `--cache .cache/fda/2026-11` to the collection command above. Use a new cache for each refresh. Listing and letter requests share the same interval, including across caches in the same project. Use one shared project-local `--pacing-dir` when running refreshes from separate working directories.
+
+After a successful collection, record the source version before building.
+
+```sh
+SOURCE_VERSION="$(cd build/source/.source_manifest.json.snapshots/current && pwd -P)"
+```
+
+In the build command above, use `--input "$SOURCE_VERSION/fda_letters.jsonl"` and `--manifest "$SOURCE_VERSION/source_manifest.json"`. Add `--details` and save the printed bundle directory with `SOURCE_VERSION` for [triage](#triage-fields).
+
+The collector keeps the corpus, frame and manifest in the same version. The build checks the frame digest, dates and unique identifiers. It also checks which selected records were acquired or failed, and replays the draw for new collections.
+
+An interruption or a host-wide block leaves the previous complete snapshot active. Re-run with the same cache to resume, then check that the manifest describes the new collection. Retain the full version and private source map. Pass `--reviewed-names` on collection if you have a private reviewed-name configuration.
+
+The sample overview uses the most recent complete month with sampled letters. The full chart includes every month in the observation window. Pass `--report-month YYYY-MM` to select another month in that window.
 
 ## Collect a list of FDA links
 
@@ -64,7 +80,7 @@ uv run docai collect --urls examples/urls.txt
 Collected 2 of 2 URL-list entries.
 ```
 
-Add `--details` for a CSV after the summary with file, line, column, source URL, status and reason. The command exits with status 1 if any entry is invalid, failed or skipped.
+Add `--details` for a CSV after the summary with file, line, column, source URL, status and reason. When different links lead to the same final FDA letter, the collector keeps one letter and marks the other entries `merged`. The command exits with status 1 if any entry is invalid, failed or skipped.
 
 If the run publishes a snapshot, build and search it with these commands.
 
@@ -74,7 +90,7 @@ uv run docai build --input build/source/fda_letters.jsonl \
 uv run docai search --input build/targets --cfr 111.70
 ```
 
-A run with some successful letters can publish despite individual bad links. The build's `source-manifest.json` keeps the `url_list_counts` for requested, succeeded, failed and skipped entries. Invalid lines count as failed. Keep the `--details` output for per-line results. For a stopped run, see [Troubleshooting](#troubleshooting) before building.
+A run with some successful letters can publish despite individual bad links. The build's `source-manifest.json` keeps the `url_list_counts` for requested, succeeded, failed and skipped entries. Invalid lines count as failed. The `succeeded` count is the number of saved letters. A `merged` count appears when links were combined. Keep the `--details` output for per-line results. For a stopped run, see [Troubleshooting](#troubleshooting) before building.
 
 ## Search for matching letters
 
@@ -88,9 +104,11 @@ uv run docai search --input examples/warning-letters.csv --company "Cedar Inlet"
   --start 2025-01-01 --end 2025-03-31
 ```
 
-Company text matches anywhere in the name, category names match exactly, and both ignore case. Dates include both endpoints. A CFR part matches sections in that part. A subsection query uses any subsection citations supplied for that section. When the input only has the section, the search reports that it looked up the section instead.
+Company text matches anywhere in the name, category names match exactly, and both ignore case. Dates include both endpoints. A CFR part matches sections in that part. Use each search option once.
 
-Add `--output matches.csv` or `--output matches.xlsx` to export all source columns for the matching letters.
+A subsection query checks each letter's citations. If a letter gives only the section, the search lists it as `subsection unknown` for review. The match count includes confirmed citations.
+
+Add `--output matches.csv` or `--output matches.xlsx` to export all source columns. When there are candidates to review, the export adds a CFR match status column.
 
 ## Check extraction scores
 
@@ -123,30 +141,6 @@ uv run --no-sync --offline python -m http.server 8000 \
 
 Open `http://127.0.0.1:8000/`. Keep completed queues, review audits and private dashboards in an analyst directory outside the served generation. The prebuilt `docs/index.html` also opens directly in a browser.
 
-## Refresh from FDA
-
-Choose a closed issue-date range and a dedicated cache for a new archive snapshot. FDA listing and letter requests share the same request interval, including across caches in the same project. Use one shared project-local `--pacing-dir` when coordinating refreshes from separate working directories. Set the letter target count with `--limit`.
-
-```sh
-uv run --locked docai collect \
-  --start 2026-10-01 --end 2026-11-30 --limit 24 \
-  --cache .cache/fda/2026-11 \
-  --output build/2026-11-source/fda_letters.jsonl \
-  --manifest build/2026-11-source/source_manifest.json
-
-SOURCE_VERSION="$(cd build/2026-11-source/.source_manifest.json.snapshots/current && pwd -P)"
-uv run --locked docai build \
-  --input "$SOURCE_VERSION/fda_letters.jsonl" \
-  --manifest "$SOURCE_VERSION/source_manifest.json" \
-  --report-month 2026-11 --output build/2026-11 --details
-```
-
-The collector stages the corpus, frame and manifest in one version under `.<manifest-name>.snapshots/` beside the manifest. The familiar output paths point through a single version selector. Before publishing, the build verifies the frame digest, dates and unique identifiers. It also reconciles the selected records with the acquired bodies and failures and replays the draw for new collections. Record `SOURCE_VERSION` and the pinned bundle directory printed by the build when preparing the queue.
-
-An interruption or a host-wide block leaves the previous complete snapshot active. Re-run with the same cache to resume and confirm the manifest now describes the new collection. Retain the complete version and its private source map. For a collection with a private reviewed-name configuration, also pass `--reviewed-names` with its path.
-
-The sample overview focuses on the most recent complete month with sampled letters. The full chart retains every month in the observation window, including months with no sampled letters. Pass `--report-month YYYY-MM` for a different month in the range.
-
 ## Triage fields
 
 1. In the dashboard, open **Review queue**. Use the field and routing-reason filters to narrow the work, then download the matching CSV. The full `review-queue.csv` lists one row per flagged field in confidence order. Select the field to open its evidence.
@@ -170,7 +164,7 @@ uv run --no-sync --offline docai build \
 
 Repeat `--prior-audit` to carry forward earlier audit files against that same generation. The merge keeps every original decision and collapses identical copies. A stale decision or a conflict fails the entire import. Resolve a disagreement with the reviewers before creating a new merged audit.
 
-The private build above uses the default frozen source and routing. For data refreshed with the earlier 2026-11 example, rebuild from the saved immutable `SOURCE_VERSION` and the settings used to create the queue:
+The private build above uses the default frozen source and routing. For data from the [refresh example](#refresh-from-fda), set `SOURCE_VERSION` to the saved source directory before running this command. Use the routing settings from the build that created the queue.
 
 ```sh
 uv run --no-sync --offline docai build \
@@ -210,6 +204,7 @@ The audit checks the tracked tree, rebuilt bundle, screenshot text and all reach
 | An individual letter or redirect is policy-denied | The collector records that URL as unavailable and continues with the selected sample. |
 | FDA returns HTTP 403 or repeated HTTP 429 during archive collection | The command exits with an error and keeps the prior snapshot active. Check FDA policy before resuming with the same cache. |
 | FDA returns HTTP 403 or repeated HTTP 429 during URL-list collection | The command exits with status 1 and keeps the prior snapshot active. Use `--details` on the collection command to see the failed link and any skipped entries. Check FDA policy before resuming with the same cache. |
+| A review import reports conflicting CSV headers | Reconcile the values in the named columns and keep the original spelling from the queue. |
 | A review import reports a stale fingerprint | Reopen the matching source and evidence in the current export, then record a fresh decision. |
 | Issue date falls outside the manifest window | The build rejects the input before writing artifacts. Fix the source or use its matching manifest. |
 | An issue date appears missing | Check the index manifest and the letter issue date. An FDA posting date can be later. |

@@ -15,7 +15,7 @@ from itertools import chain
 from pathlib import Path
 
 from .bundle import pin_bundle
-from .export import _write_csv
+from .export import _write_csv, csv_filter_text
 
 REQUIRED_COLUMNS = ("company", "letter_date", "category", "cfr")
 CFR_NUMBER = re.compile(r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+[a-z]?(?:-[0-9]+)?)?(?:\([a-z0-9]+\))*")
@@ -91,12 +91,16 @@ def _headers(path: Path, line: int, cells: list[str]) -> list[str]:
     return headers
 
 
-def _table(rows: Iterable[dict[str, str]]) -> None:
+def _table(rows: Iterable[dict[str, str]], status_column: str | None) -> None:
     columns = ("letter_date", "company", "category", "cfr")
-    table = [("Issue date", "Company", "Category", "21 CFR")]
+    headings = ("Issue date", "Company", "Category", "21 CFR")
+    if status_column:
+        columns += (status_column,)
+        headings += ("CFR match status",)
+    table = [headings]
     for row in rows:
         table.append(tuple(
-            "".join(char if char.isprintable() else " " for char in row[key]).strip()
+            "".join(char if char.isprintable() else " " for char in csv_filter_text(row[key])).strip()
             for key in columns
         ))
     widths = [max(map(len, column)) for column in zip(*table)]
@@ -126,7 +130,7 @@ def _write_xlsx(path: Path, source: Path, header_line: int, headers: list[str], 
 
 
 def search_letters(args: Namespace) -> int:
-    company, category = _normalized(args.company), _normalized(args.category)
+    company, category = _normalized(args.company or ""), _normalized(args.category or "")
     citation = _citation(args.cfr, "--cfr") if args.cfr is not None else ""
     section, subsection, _ = citation.partition("(")
     start = _issue_date(args.start, "--start") if args.start is not None else None
@@ -144,8 +148,7 @@ def search_letters(args: Namespace) -> int:
             raise ValueError("--output must differ from the input CSV.")
 
     matches = []
-    section_matches = []
-    has_subsections = False
+    candidates = []
     total = 0
     with closing(_csv_rows(source)) as rows:
         header_line, cells = next(rows, (1, []))
@@ -160,31 +163,40 @@ def search_letters(args: Namespace) -> int:
             if len(cells) > len(headers):
                 raise ValueError(f"{where} {len(headers) + 1}: unexpected field. Quote values containing commas.")
             row = dict(zip(headers, cells))
-            raw_date = row["letter_date"].strip()
+            raw_date = csv_filter_text(row["letter_date"]).strip()
             issued = _issue_date(raw_date, f"{where} 'letter_date'") if raw_date else None
             citations = [
-                _citation(value, f"{where} 'cfr'") for value in row["cfr"].split("|") if value.strip()
+                _citation(value, f"{where} 'cfr'")
+                for value in csv_filter_text(row["cfr"]).split("|") if value.strip()
             ]
-            if subsection and not has_subsections:
-                has_subsections = any(value.startswith(section + "(") for value in citations)
             if (
-                (company and company not in _normalized(row["company"]))
-                or (category and category != (_normalized(row["category"]) or "unclassified"))
-                or (section and not any(_matches_citation(value, section) for value in citations))
+                (company and company not in _normalized(csv_filter_text(row["company"])))
+                or (category and category != (_normalized(csv_filter_text(row["category"])) or "unclassified"))
                 or (start and (issued is None or issued < start))
                 or (end and (issued is None or issued > end))
             ):
                 continue
-            if subsection and not any(_matches_citation(value, citation) for value in citations):
-                section_matches.append((line, row))
-            else:
-                matches.append((line, row))
+            if citation and not any(_matches_citation(value, citation) for value in citations):
+                if subsection and section in citations and not any(value.startswith(section + "(") for value in citations):
+                    candidates.append((line, row))
+                continue
+            matches.append((line, row))
 
-    if subsection and not has_subsections:
-        matches = section_matches
-        unit = "section" if "." in section else "part"
-        print(f"Searched by {unit} {section}. This input has no subsection citations for that {unit}.", file=sys.stderr)
-    matches.sort(key=lambda match: match[1]["letter_date"].strip(), reverse=True)
+    matched_count = len(matches)
+    status_column = None
+    if candidates:
+        status_column = "cfr_match_status"
+        index = 2
+        while status_column in headers:
+            status_column = f"cfr_match_status_{index}"
+            index += 1
+        headers.append(status_column)
+        for _, row in matches:
+            row[status_column] = "matched"
+        for _, row in candidates:
+            row[status_column] = "subsection unknown"
+        matches.extend(candidates)
+    matches.sort(key=lambda match: (csv_filter_text(match[1]["letter_date"]).strip(), -match[0]), reverse=True)
     if output:
         output.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix=".docai-search-", dir=output.parent) as temporary:
@@ -195,8 +207,11 @@ def search_letters(args: Namespace) -> int:
                 _write_csv(staged, headers, (row.values() for _, row in matches))
             staged.replace(output)
     else:
-        _table(row for _, row in matches)
-    print(f"Matched {len(matches)} of {total} letters.")
+        _table((row for _, row in matches), status_column)
+    print(f"Matched {matched_count} of {total} letters.")
+    if candidates:
+        unit = "candidate" if len(candidates) == 1 else "candidates"
+        print(f"Subsection unknown for {citation} in {len(candidates)} section-level {unit}.", file=sys.stderr)
     if output:
         print(f"Wrote {output}.")
     return 0

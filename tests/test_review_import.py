@@ -157,6 +157,32 @@ def test_cli_review_csv_uses_physical_lines_and_guides_repairs(tmp_path, capsys,
     assert not output.exists()
 
 
+@pytest.mark.parametrize("duplicate", ["Decision", " decision "])
+def test_cli_rejects_conflicting_review_headers(tmp_path, capsys, duplicate):
+    record = prediction()
+    predictions = tmp_path / "predictions.jsonl"
+    predictions.write_text(json.dumps(record) + "\n")
+    decisions = tmp_path / "conflicting-review.csv"
+    first = decision(record, decision="accept", corrected_value="")
+    second = decision(record, field="topics", decision="", corrected_value="", reviewer="", reviewed_at="")
+    with decisions.open("w", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow([*first, duplicate, "Reviewer", "Reviewed_At"])
+        writer.writerow([*first.values(), "", "", ""])
+        writer.writerow([*second.values(), "escalate", "reviewer-2", "2025-02-05T13:15:00Z"])
+    output = tmp_path / "audit.jsonl"
+
+    with pytest.raises(SystemExit) as error:
+        main(["import-review", "--predictions", str(predictions), "--decisions", str(decisions),
+              "--output", str(output)])
+    assert error.value.code == 1
+    message = capsys.readouterr().err
+    assert "conflicting-review.csv: line 1" in message
+    assert f"columns 4 ('decision') and 9 ({duplicate!r})" in message
+    assert "keep one column" in message
+    assert not output.exists()
+
+
 def test_cli_merges_review_batches_and_prior_audit_idempotently(tmp_path):
     record = prediction()
     predictions = tmp_path / "pinned-letters.jsonl"

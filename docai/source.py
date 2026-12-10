@@ -50,6 +50,7 @@ ROBOTS_MAX_AGE = 24 * 60 * 60
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 MAX_CACHE_BYTES = 4 * 1024**3
 
+_LETTER_PAGE_PATH = re.compile(re.escape(LETTER_PATH) + r'[A-Za-z0-9-]+/?')
 _DATE = re.compile(r'\bdatetime=["\'](\d{4}-\d{2}-\d{2})', re.IGNORECASE)
 _LINK = re.compile(r'<a\s+[^>]*href=["\']([^"\']+)["\'][^>]*>(.*?)</a>', re.IGNORECASE | re.DOTALL)
 _SETTINGS = re.compile(r'<script\b[^>]*data-drupal-selector="drupal-settings-json"[^>]*>(.*?)</script>', re.DOTALL)
@@ -375,6 +376,10 @@ class CrawlPolicyError(ValueError):
     """The requested URL or redirect falls outside FDA crawl rules."""
 
 
+class InvalidLetterURL(ValueError):
+    """The final FDA address is outside the individual warning letter pages."""
+
+
 class _NoRedirects(HTTPRedirectHandler):
     def redirect_request(self, request, fp, status, msg, headers, newurl):
         # The client checks and paces redirects before issuing another request.
@@ -450,7 +455,7 @@ class FDAClient:
         if delay > previous:
             _write(self._crawl_delay, str(delay).encode())
 
-    def _download(self, url: str, delay: float) -> bytes:
+    def _download(self, url: str, delay: float) -> tuple[bytes, str]:
         redirects = 0
         retries = 0
         while True:
@@ -466,7 +471,7 @@ class FDAClient:
                     payload = response.read(MAX_RESPONSE_BYTES + 1)
                     if len(payload) > MAX_RESPONSE_BYTES:
                         raise ValueError(f'FDA response exceeded size limit: {url}')
-                    return payload
+                    return payload, url
             except HTTPError as exc:
                 headers = exc.headers or {}
                 if exc.code in {301, 302, 303, 307, 308} and headers.get('Location') and redirects < 3:
@@ -487,6 +492,21 @@ class FDAClient:
             retries += 1
 
     def get(self, url: str) -> bytes:
+        return self._get(url)[0]
+
+    def get_letter(self, url: str) -> tuple[bytes, str]:
+        """Return the response body and canonical final FDA letter URL."""
+        return self._get(url, letter_only=True)
+
+    def _checked_letter_url(self, url: str) -> str:
+        if not self.rules.permits(url):
+            raise CrawlPolicyError(f'FDA robots or origin policy disallows {url}')
+        path = urlsplit(url).path
+        if not _LETTER_PAGE_PATH.fullmatch(path):
+            raise InvalidLetterURL('FDA redirect did not end at an individual FDA warning letter page.')
+        return ORIGIN + path.rstrip('/')
+
+    def _get(self, url: str, *, letter_only: bool = False) -> tuple[bytes, str]:
         if not _is_origin(url):
             raise CrawlPolicyError(f'Outside FDA origin: {url}')
         with self._lock.open('a') as lock_file:
@@ -497,7 +517,7 @@ class FDAClient:
                 if existing:
                     self._remember_delay(existing.delay)
                 old_delay = _timer(self._crawl_delay, MIN_DELAY)
-                raw_robots = self._download(ROBOTS_URL, old_delay)
+                raw_robots, _ = self._download(ROBOTS_URL, old_delay)
                 if b'user-agent' not in raw_robots.lower():
                     raise ValueError('FDA robots response did not contain crawler directives')
                 _write(robots_path, raw_robots)
@@ -510,14 +530,22 @@ class FDAClient:
             if not self.rules.permits(url):
                 raise CrawlPolicyError(f'FDA robots policy disallows {url}')
             path = self.path_for(url)
-            if path.exists():
-                return path.read_bytes()
+            destination = path.with_suffix('.url')
+            if path.exists() and (not letter_only or destination.exists()):
+                final_url = self._checked_letter_url(destination.read_text(encoding='utf-8')) if letter_only else url
+                return path.read_bytes(), final_url
             size = sum(item.stat().st_size for item in path.parent.glob('*.body'))
-            if size + MAX_RESPONSE_BYTES > MAX_CACHE_BYTES:
+            replaced_size = path.stat().st_size if path.exists() else 0
+            if size - replaced_size + MAX_RESPONSE_BYTES > MAX_CACHE_BYTES:
                 raise ValueError('FDA download cache reached the project size limit')
-            payload = self._download(url, self.rules.delay)
+            payload, final_url = self._download(url, self.rules.delay)
+            letter_url = self._checked_letter_url(final_url) if letter_only else final_url
+            # A response cached before final URLs were recorded must be fetched again for a URL list.
+            # Publish its companion URL only after the body is in place, under the same host lock.
+            destination.unlink(missing_ok=True)
             _write(path, payload)
-            return payload
+            _write(destination, final_url.encode('utf-8'))
+            return payload, letter_url
 
 
 def _inventory(client: FDAClient, start: date, end: date) -> tuple[list[dict], list[dict], int, int]:
@@ -567,6 +595,7 @@ class URLResult:
     source_url: str = ''
     status: str = 'invalid'
     reason: str = ''
+    final_url: str = ''
 
 
 def _read_url_list(path: Path) -> list[URLResult]:
@@ -591,7 +620,7 @@ def _read_url_list(path: Path) -> list[URLResult]:
             result.reason = 'Paste one complete HTTPS FDA warning letter URL on this line.'
         elif parsed.netloc.lower() not in {'fda.gov', 'www.fda.gov'}:
             result.reason = 'Use the original link on fda.gov or www.fda.gov, without credentials or a port.'
-        elif not re.fullmatch(re.escape(LETTER_PATH) + r'[A-Za-z0-9-]+/?', parsed.path):
+        elif not _LETTER_PAGE_PATH.fullmatch(parsed.path):
             result.reason = 'Use the link to an individual FDA warning letter page.'
         else:
             url = ORIGIN + parsed.path.rstrip('/')
@@ -620,7 +649,8 @@ def collect_urls(path: Path, cache_dir: Path, output: Path, manifest: Path, *,
 
     reviewed_names = load_reviewed_names(reviewed_names_path)
     client = FDAClient(cache_dir, pacing_dir=pacing_dir)
-    successes = []
+    successes: dict[str, dict] = {}
+    collected_lines: dict[str, int] = {}
     latest = 0.0
     stopped = ''
     for result in pending:
@@ -631,7 +661,7 @@ def collect_urls(path: Path, cache_dir: Path, output: Path, manifest: Path, *,
         result.status = 'failed'
         url = result.source_url
         try:
-            payload = client.get(url)
+            payload, final_url = client.get_letter(url)
         except HTTPError as error:
             result.reason = f'HTTP {error.code} from FDA.'
             if error.code in {403, 429}:
@@ -646,35 +676,59 @@ def collect_urls(path: Path, cache_dir: Path, output: Path, manifest: Path, *,
                 result.reason += ' Check the FDA page and retry later.'
         except CrawlPolicyError:
             result.reason = 'Source or redirect disallowed by FDA crawl policy. Check the FDA page directly.'
+        except InvalidLetterURL as error:
+            result.reason = f'{error} Check the link in the FDA archive.'
         except (TimeoutError, URLError, HTTPException):
             result.reason = 'Request to FDA failed. Retry later.'
         except ValueError:
             result.reason = 'FDA response or collector cache data was invalid. Check the FDA page and cache.'
         else:
-            try:
-                letter = normalize_letter({'source_url': url}, payload, reviewed_names=reviewed_names)
-            except ValueError:
-                result.reason = 'FDA warning letter metadata was invalid. Check the FDA page directly.'
+            result.final_url = final_url
+            if final_url in successes:
+                result.status = 'merged'
             else:
-                if letter is None:
-                    result.reason = 'Unsupported or missing warning letter text. Check the FDA page directly.'
+                try:
+                    letter = normalize_letter({'source_url': final_url}, payload, reviewed_names=reviewed_names)
+                except ValueError:
+                    result.reason = 'FDA warning letter metadata was invalid. Check the FDA page directly.'
                 else:
-                    successes.append({**letter, 'metadata_source': 'letter_page'})
-                    latest = max(latest, client.path_for(url).stat().st_mtime)
-                    result.status = 'collected'
+                    if letter is None:
+                        result.reason = 'Unsupported or missing warning letter text. Check the FDA page directly.'
+                    else:
+                        successes[final_url] = {**letter, 'metadata_source': 'letter_page'}
+                        collected_lines[final_url] = result.line
+                        latest = max(latest, client.path_for(url).stat().st_mtime)
+                        result.status = 'collected'
         if client.rules is None:
             result.reason += ' FDA robots rules could not be loaded. Check FDA access and retry with the same cache.'
             stopped = stopped or 'FDA robots rules could not be loaded. Check FDA access and retry with the same cache.'
 
+    mapping_path = cache_dir / PRIVATE_SOURCE_MAP
+    previous_mapping_path = cache_dir / PREVIOUS_SOURCE_MAP
+    addresses = ({'source_url': url} for result in pending for url in (result.source_url, result.final_url) if url)
     aliases = private_source_ids(
-        ({'source_url': result.source_url} for result in pending), cache_dir / PRIVATE_SOURCE_MAP,
-        detail_rows=successes, previous_mapping_path=cache_dir / PREVIOUS_SOURCE_MAP, reviewed_names=reviewed_names,
+        addresses, mapping_path,
+        detail_rows=successes.values(), previous_mapping_path=previous_mapping_path, reviewed_names=reviewed_names,
     )
+    # The requested link itself can expose a protected recipient by redirecting there.
+    protected_redirects = [
+        {'source_url': result.source_url, 'company': OMITTED_RECIPIENT}
+        for result in pending if result.final_url in aliases and result.source_url not in aliases
+    ]
+    if protected_redirects:
+        aliases.update(private_source_ids(protected_redirects, mapping_path, previous_mapping_path=previous_mapping_path,
+                                          reviewed_names=reviewed_names))
     for result in pending:
+        final_url = aliases.get(result.final_url, result.final_url)
+        if result.status == 'merged':
+            result.reason = f'Merged into line {collected_lines[result.final_url]} at {final_url}.'
+        elif result.status == 'collected' and result.final_url != result.source_url:
+            result.reason = f'Redirected to {final_url}.'
+        result.final_url = final_url
         result.source_url = aliases.get(result.source_url, result.source_url)
     if successes and not stopped:
         snapshot = _jsonl_bytes(publish_source_record(letter, aliases, reviewed_names=reviewed_names)
-                                for letter in successes)
+                                for letter in successes.values())
         metadata = {
             'collection': 'url-list',
             'crawl_delay_seconds': client.rules.delay,
@@ -693,6 +747,9 @@ def collect_urls(path: Path, cache_dir: Path, output: Path, manifest: Path, *,
                 'skipped': sum(result.status == 'skipped' for result in results),
             },
         }
+        merged = sum(result.status == 'merged' for result in results)
+        if merged:
+            metadata['url_list_counts']['merged'] = merged
         manifest_bytes = (json.dumps(metadata, indent=2, sort_keys=True) + '\n').encode()
         publish_snapshot(output, manifest, snapshot, manifest_bytes, b'')
         return results, True

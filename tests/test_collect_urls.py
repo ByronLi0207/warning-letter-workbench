@@ -24,6 +24,9 @@ def install_fda_fixture(monkeypatch, responses, *, robots=b"User-agent: *\nDisal
             response = robots if url == source.ROBOTS_URL else responses[url]
             if isinstance(response, int):
                 raise HTTPError(url, response, "Fixture response", None, None)
+            if isinstance(response, tuple):
+                status, location = response
+                raise HTTPError(url, status, "Fixture redirect", {"Location": location}, None)
             return BytesIO(response)
 
     monkeypatch.setattr(source, "time", SimpleNamespace(time=lambda: clock[0], sleep=sleep))
@@ -88,6 +91,103 @@ def test_url_collection_is_paced_and_feeds_build_and_search(tmp_path, monkeypatc
     output = capsys.readouterr()
     assert "2025-03-20  Cedar Inlet Nutrition LLC" in output.out
     assert "Matched 1 of 2 letters." in output.out
+
+
+@pytest.mark.parametrize("legacy_cache", [False, True], ids=["fresh-cache", "legacy-cache"])
+def test_url_collection_merges_redirects_into_one_searchable_letter(tmp_path, monkeypatch, capsys, legacy_cache):
+    prefix = source.ORIGIN + source.LETTER_PATH
+    old = prefix + "cedar-inlet-598183-03202025"
+    final = prefix + "cedar-inlet-nutrition-598183-03202025"
+    page = letter_page("Cedar Inlet Nutrition LLC", "2025-03-20", "111.70")
+    requests = install_fda_fixture(monkeypatch, {old: (301, final), final: page})
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "urls.txt").write_text(f"{old}\n{final}\n", encoding="utf-8")
+    if legacy_cache:
+        cached_body = source.FDAClient(tmp_path / ".cache/fda").path_for(old)
+        cached_body.parent.mkdir()
+        cached_body.write_bytes(page)
+
+    assert main(["collect", "--urls", "urls.txt", "--details"]) == 0
+    output = capsys.readouterr()
+    summary, details = read_details(output.out)
+    assert summary == "Collected 1 of 2 URL-list entries (1 merged)."
+    assert [(row["line"], row["source_url"], row["status"]) for row in details] == [
+        ("1", old, "collected"), ("2", final, "merged"),
+    ]
+    assert final in details[0]["reason"]
+    assert "line 1" in details[1]["reason"] and final in details[1]["reason"]
+
+    first_run = list(requests)
+    assert main(["collect", "--urls", "urls.txt", "--details"]) == 0
+    assert capsys.readouterr().out == output.out
+    assert requests == first_run
+
+    snapshot = "build/source/fda_letters.jsonl"
+    manifest = "build/source/source_manifest.json"
+    rows = [json.loads(line) for line in (tmp_path / snapshot).read_text().splitlines()]
+    assert [row["source_url"] for row in rows] == [final]
+    assert main(["build", "--input", snapshot, "--manifest", manifest, "--output", "build/targets"]) == 0
+    assert main(["search", "--input", "build/targets", "--cfr", "111.70"]) == 0
+    assert "Matched 1 of 1 letters." in capsys.readouterr().out
+    published = json.loads((tmp_path / "build/targets/source-manifest.json").read_text())
+    assert published["documents"] == 1
+    assert published["url_list_counts"] == {"requested": 2, "succeeded": 1, "failed": 0, "skipped": 0, "merged": 1}
+
+
+def test_url_collection_protects_a_redirect_to_a_private_source(tmp_path, monkeypatch, capsys, reviewed_names_file):
+    prefix = source.ORIGIN + source.LETTER_PATH
+    old, final = prefix + "cedar-inlet", prefix + "avery-record"
+    install_fda_fixture(monkeypatch, {
+        old: (301, final),
+        final: letter_page("Cedar Inlet Nutrition LLC", "2025-03-20", "111.70"),
+    })
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "urls.txt").write_text(f"{old}\n{final}\n", encoding="utf-8")
+    reviewed_names = reviewed_names_file("avery record")
+
+    assert main(["collect", "--urls", "urls.txt", "--details", "--reviewed-names", str(reviewed_names)]) == 0
+    output = capsys.readouterr().out
+    assert old not in output and final not in output
+    _, details = read_details(output)
+    assert all(row["source_url"].startswith("urn:docai:source:") for row in details)
+    row = json.loads((tmp_path / "build/source/fda_letters.jsonl").read_text())
+    assert row["source_url"] == details[1]["source_url"]
+
+
+def test_url_collection_protects_a_failed_redirect_to_private_source(tmp_path, monkeypatch, capsys, reviewed_names_file):
+    prefix = source.ORIGIN + source.LETTER_PATH
+    old, final = prefix + "cedar-inlet", prefix + "avery-record"
+    install_fda_fixture(monkeypatch, {old: (301, final), final: b"<div role='main'>Download the PDF.</div>"})
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "urls.txt").write_text(f"{old}\n", encoding="utf-8")
+    reviewed_names = reviewed_names_file("avery record")
+
+    assert main(["collect", "--urls", "urls.txt", "--details", "--reviewed-names", str(reviewed_names)]) == 1
+    output = capsys.readouterr().out
+    assert old not in output and final not in output
+    _, details = read_details(output)
+    assert details[0]["source_url"].startswith("urn:docai:source:")
+    assert details[0]["status"] == "failed"
+    assert "missing warning letter text" in details[0]["reason"]
+
+
+def test_url_collection_rejects_redirect_to_a_non_letter_path(tmp_path, monkeypatch, capsys):
+    request = source.ORIGIN + source.LETTER_PATH + "cedar-inlet"
+    final = source.ORIGIN + "/other-page"
+    install_fda_fixture(monkeypatch, {
+        request: (301, final),
+        final: letter_page("Cedar Inlet Nutrition LLC", "2025-03-20", "111.70"),
+    })
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "urls.txt").write_text(f"{request}\n", encoding="utf-8")
+
+    assert main(["collect", "--urls", "urls.txt", "--details"]) == 1
+    output = capsys.readouterr()
+    summary, details = read_details(output.out)
+    assert summary == "Collected 0 of 1 URL-list entries."
+    assert details[0]["status"] == "failed"
+    assert "individual FDA warning letter" in details[0]["reason"]
+    assert not (tmp_path / "build/source/fda_letters.jsonl").exists()
 
 
 def test_dirty_url_list_reports_physical_lines_and_continues(tmp_path, monkeypatch, capsys):

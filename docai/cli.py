@@ -26,7 +26,7 @@ COLLECTED_MANIFEST = Path("build/source/source_manifest.json")
 
 
 def _build(args: argparse.Namespace, *, check_reference=None) -> int:
-    from .bundle import publish_bundle
+    from .bundle import publish_bundle, validate_bundle_output
     from .presentation import render_dashboard, render_report
     from .snapshot import pin_inputs
 
@@ -55,7 +55,7 @@ def _build(args: argparse.Namespace, *, check_reference=None) -> int:
     if isinstance(expected_count, int) and expected_count != len(sources):
         raise ValueError("Source snapshot count disagrees with its manifest.")
     destination = args.output or Path("build")
-    resolved_destination = destination.resolve()
+    resolved_destination = validate_bundle_output(destination)
     docs_directory = Path("docs").resolve()
     static_output = args.static or resolved_destination == docs_directory
     if args.review_audit:
@@ -143,7 +143,11 @@ def _collect(args: argparse.Namespace) -> int:
     results, published = collect_urls(args.urls, args.cache, args.output, args.manifest,
                                       pacing_dir=args.pacing_dir, reviewed_names_path=args.reviewed_names)
     collected = sum(result.status == "collected" for result in results)
-    print(f"Collected {collected} of {len(results)} URL-list entries.", flush=True)
+    merged = sum(result.status == "merged" for result in results)
+    summary = f"Collected {collected} of {len(results)} URL-list entries"
+    if merged:
+        summary += f" ({merged} merged)"
+    print(f"{summary}.", flush=True)
     if args.details:
         header = ("file", "line", "column", "source_url", "status", "reason")
         rows = ((args.urls.name, result.line, result.column, result.source_url, result.status, result.reason)
@@ -151,11 +155,11 @@ def _collect(args: argparse.Namespace) -> int:
         sys.stdout.writelines(_csv_lines(chain((header,), rows)))
     else:
         for result in results:
-            if result.status != "collected":
+            if result.status not in {"collected", "merged"}:
                 print(f"{args.urls}: line {result.line}, column {result.column}: {result.reason}", file=sys.stderr)
     if not published:
         print("Source snapshot was not updated. Review the reported entries before running build.", file=sys.stderr)
-    return int(collected != len(results))
+    return int(collected + merged != len(results))
 
 
 def _import_review(args: argparse.Namespace) -> int:
@@ -166,6 +170,13 @@ def _import_review(args: argparse.Namespace) -> int:
     count = import_decisions(predictions, args.decisions, args.output, prior_audits=args.prior_audit)
     print(f"Wrote {count} analyst decisions to {args.output}.")
     return 0
+
+
+class _StoreOnce(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest, None) is not None:
+            raise argparse.ArgumentError(self, "can only be specified once")
+        setattr(namespace, self.dest, values)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -210,13 +221,15 @@ def _parser() -> argparse.ArgumentParser:
     review.set_defaults(handler=_import_review)
 
     search = commands.add_parser("search", help="Filter warning letters and export the matches")
-    search.add_argument("--input", type=Path, required=True, help="Built bundle directory or letters CSV")
-    search.add_argument("--company", default="", help="Company text to find, ignoring case")
-    search.add_argument("--cfr", help="Title 21 CFR part, section, or subsection")
-    search.add_argument("--category", default="", help="Exact product category, ignoring case")
-    search.add_argument("--start", metavar="YYYY-MM-DD", help="First issue date, inclusive")
-    search.add_argument("--end", metavar="YYYY-MM-DD", help="Last issue date, inclusive")
-    search.add_argument("--output", type=Path, help="Write to a .csv or .xlsx file instead of printing a table")
+    search.add_argument("--input", action=_StoreOnce, type=Path, required=True,
+                        help="Built bundle directory or letters CSV")
+    search.add_argument("--company", action=_StoreOnce, help="Company text to find, ignoring case")
+    search.add_argument("--cfr", action=_StoreOnce, help="Title 21 CFR part, section, or subsection")
+    search.add_argument("--category", action=_StoreOnce, help="Exact product category, ignoring case")
+    search.add_argument("--start", action=_StoreOnce, metavar="YYYY-MM-DD", help="First issue date, inclusive")
+    search.add_argument("--end", action=_StoreOnce, metavar="YYYY-MM-DD", help="Last issue date, inclusive")
+    search.add_argument("--output", action=_StoreOnce, type=Path,
+                        help="Write to a .csv or .xlsx file instead of printing a table")
     search.set_defaults(handler=search_letters)
 
     refresh = commands.add_parser("collect", help="Collect and cache public FDA letters")

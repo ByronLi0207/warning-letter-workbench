@@ -109,7 +109,7 @@ def test_search_matches_cfr_subsections_without_matching_siblings(tmp_path, caps
     assert "Example Supply" not in result.out
 
 
-def test_search_reports_section_only_fallback_for_cfr_subsection(tmp_path, capsys):
+def test_search_lists_section_only_rows_as_subsection_candidates(tmp_path, capsys):
     source = tmp_path / "letters.csv"
     source.write_text(
         "company,letter_date,category,cfr\n"
@@ -119,8 +119,47 @@ def test_search_reports_section_only_fallback_for_cfr_subsection(tmp_path, capsy
 
     assert main(["search", "--input", str(source), "--cfr", "21 C.F.R. § 111.70(e)"]) == 0
     result = capsys.readouterr()
-    assert "Matched 1 of 2 letters." in result.out
-    assert "Searched by section 111.70. This input has no subsection citations for that section." in result.err
+    assert "Matched 0 of 2 letters." in result.out
+    assert "Example Supply" in result.out and "subsection unknown" in result.out
+    assert "Example Farm" not in result.out
+    assert "Subsection unknown for 111.70(e) in 1 section-level candidate." in result.err
+
+
+@pytest.mark.parametrize("suffix", [".csv", ".xlsx"])
+def test_search_exports_section_candidates_alongside_confirmed_matches(tmp_path, capsys, suffix):
+    source = tmp_path / "mixed.csv"
+    source.write_text(
+        "company,letter_date,category,cfr\n"
+        "Supply West,2026-01-01,Food,111.70(b)(2)\n"
+        "Supply North,2026-01-02,Food,111.70 | 111.75(a)\n"
+        "Supply East,2026-01-03,Food,111.70(e)(1)\n"
+        "Supply South,2026-01-04,Food,111.70 | 111.70(b)\n"
+        "Cove Farms,2026-01-05,Food,111.70\n"
+    )
+    destination = tmp_path / f"matches{suffix}"
+
+    assert main([
+        "search", "--input", str(source), "--company", "Supply", "--cfr", "111.70(e)",
+        "--output", str(destination),
+    ]) == 0
+    result = capsys.readouterr()
+    assert "Matched 1 of 5 letters." in result.out
+    assert "Subsection unknown for 111.70(e) in 1 section-level candidate." in result.err
+
+    if suffix == ".csv":
+        with destination.open(newline="") as handle:
+            rows = list(csv.reader(handle))
+    else:
+        namespace = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+        with ZipFile(destination) as workbook:
+            sheet = ElementTree.fromstring(workbook.read("xl/worksheets/sheet1.xml"))
+        rows = [[cell.findtext("s:is/s:t", namespaces=namespace) for cell in row]
+                for row in sheet.findall("s:sheetData/s:row", namespace)]
+    assert rows == [
+        ["company", "letter_date", "category", "cfr", "cfr_match_status"],
+        ["Supply East", "2026-01-03", "Food", "111.70(e)(1)", "matched"],
+        ["Supply North", "2026-01-02", "Food", "111.70 | 111.75(a)", "subsection unknown"],
+    ]
 
 
 @pytest.mark.parametrize(
@@ -184,6 +223,53 @@ def test_search_csv_escapes_formula_like_text(tmp_path):
 
     with destination.open(newline="") as handle:
         assert next(csv.DictReader(handle))["company"] == "'=A1"
+
+
+def test_search_csv_can_be_searched_again_by_category_after_export(tmp_path, capsys):
+    source = tmp_path / "tabs.csv"
+    source.write_text("company,letter_date,category,cfr\n\t=A1,2026-09-04,\tFood,117.135\n")
+    destination = tmp_path / "pass.csv"
+
+    assert main(["search", "--input", str(source), "--category", "Food", "--output", str(destination)]) == 0
+    assert "Matched 1 of 1 letters." in capsys.readouterr().out
+    with destination.open(newline="") as handle:
+        row = next(csv.DictReader(handle))
+        assert row["category"] == "'\tFood"
+        assert row["company"] == "'\t=A1"
+    assert main(["search", "--input", str(destination), "--category", "Food"]) == 0
+    result = capsys.readouterr().out
+    assert "Matched 1 of 1 letters." in result
+    assert "' Food" not in result
+
+
+@pytest.mark.parametrize(
+    ("option", "repeated"),
+    [
+        ("--input", ["--input", "missing.csv"]),
+        ("--company", ["--company=", "--company=Cove"]),
+        ("--cfr", ["--cfr", "111.70", "--cf=117.135"]),
+        ("--category", ["--category", "Drugs", "--category", "Food"]),
+        ("--start", ["--start", "2026-01-01", "--start", "2026-02-01"]),
+        ("--end", ["--end", "2026-01-31", "--end", "2026-02-28"]),
+        ("--output", ["--out=second.csv"]),
+    ],
+)
+def test_search_rejects_repeated_single_value_options(tmp_path, capsys, option, repeated, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    source = tmp_path / "letters.csv"
+    source.write_text("company,letter_date,category,cfr\nCove,2026-01-01,Food,117.135\n")
+    destination = tmp_path / "matches.csv"
+    destination.write_bytes(b"previous export\n")
+
+    with pytest.raises(SystemExit) as terminated:
+        main(["search", "--input", str(source), "--output", str(destination), *repeated])
+
+    assert terminated.value.code == 2
+    result = capsys.readouterr()
+    assert f"argument {option}: can only be specified once" in result.err
+    assert not result.out
+    assert destination.read_bytes() == b"previous export\n"
+    assert not (tmp_path / "second.csv").exists()
 
 
 def test_search_cannot_replace_its_input_through_a_link(tmp_path):

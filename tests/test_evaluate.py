@@ -78,7 +78,9 @@ def test_metrics_report_individual_theme_support_and_zero_support():
     assert themes["Product safety"] == {
         "reference": 0, "predicted": 1, "correct": 0, "precision": 0.0, "recall": None,
     }
-    assert "Per-theme support and recall" in format_metrics(result)
+    report = format_metrics(result)
+    assert report.startswith("Comparison with 2 provisional references\n")
+    assert "Per-theme support and recall" in report
 
 
 def test_product_header_baseline_uses_the_first_category_and_fixed_fallback():

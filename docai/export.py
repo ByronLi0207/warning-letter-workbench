@@ -23,6 +23,7 @@ REVIEW_QUEUE_COLUMNS = (
     "method", "evidence", "decision", "corrected_value", "reviewer", "reviewed_at",
     "extraction_fingerprint", *REVIEW_NOTE_LIMITS,
 )
+CSV_LEADING_CONTROLS = ("\t", "\r", "\n")
 
 
 def extraction_fingerprint(record: dict, name: str) -> str:
@@ -136,9 +137,16 @@ def _cell(value):
         return str(value).lower()
     if isinstance(value, list):
         value = " | ".join(value)
-    if isinstance(value, str) and (value.startswith(("\t", "\r", "\n"))
+    if isinstance(value, str) and (value.startswith(CSV_LEADING_CONTROLS)
                                   or value.lstrip().startswith(("=", "+", "-", "@"))):
         return "'" + value
+    return value
+
+
+def csv_filter_text(value: str) -> str:
+    """Interpret escaped leading whitespace for search while leaving the cell intact."""
+    if value.startswith("'") and value[1:2] in CSV_LEADING_CONTROLS:
+        return value[1:]
     return value
 
 
@@ -210,27 +218,31 @@ def export_records(records: list[dict], output: Path) -> int:
         for record in records:
             handle.write(json.dumps(record, ensure_ascii=False, allow_nan=False) + "\n")
 
+    with (output / "letters.csv").open("w", encoding="utf-8", newline="") as handle:
+        handle.writelines(letters_csv_lines(records))
+    queue = review_queue_rows(records)
+    (output / "review-queue.csv").write_text("".join(review_queue_csv_lines(queue)), encoding="utf-8")
+    return len(queue)
+
+
+def letters_csv_lines(records: list[dict]):
+    """Serialize the full letter export."""
     prefix = ["id", "source_url", "source_sha256", "subject"]
     reviewed = any("analyst_review" in field for record in records for field in record["fields"].values())
     review_columns = ([f"{name}_review_state" for name in FIELDS]
                       + [f"{name}_{key}" for name in FIELDS for key in REVIEW_NOTE_LIMITS]) if reviewed else []
-    _write_csv(
-        output / "letters.csv",
-        prefix + [column for name in FIELDS
-                  for column in (name, f"{name}_confidence", f"{name}_review_required")] + review_columns,
-        (
-            [record[column] for column in prefix]
-            + [record["fields"][name][key] for name in FIELDS
-               for key in ("value", "confidence", "review_required")]
-            + [_review_state(record["fields"][name]) for name in FIELDS if reviewed]
-            + [record["fields"][name].get("analyst_review", {}).get(key, "")
-               for name in FIELDS if reviewed for key in REVIEW_NOTE_LIMITS]
-            for record in records
-        ),
+    headers = prefix + [column for name in FIELDS
+                        for column in (name, f"{name}_confidence", f"{name}_review_required")] + review_columns
+    rows = (
+        [record[column] for column in prefix]
+        + [record["fields"][name][key] for name in FIELDS
+           for key in ("value", "confidence", "review_required")]
+        + [_review_state(record["fields"][name]) for name in FIELDS if reviewed]
+        + [record["fields"][name].get("analyst_review", {}).get(key, "")
+           for name in FIELDS if reviewed for key in REVIEW_NOTE_LIMITS]
+        for record in records
     )
-    queue = review_queue_rows(records)
-    (output / "review-queue.csv").write_text("".join(review_queue_csv_lines(queue)), encoding="utf-8")
-    return len(queue)
+    return _csv_lines(chain((headers,), rows))
 
 
 def _review_state(field: dict) -> str:

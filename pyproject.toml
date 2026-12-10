@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "warning-letter-workbench"
 version = "1.0.0"
-description = "An offline-first FDA warning letter extraction, review, and reporting workbench"
+description = "Find FDA warning letters by company, date, or CFR section and export the matches."
 requires-python = ">=3.11"
 license = "MIT"
 dependencies = [

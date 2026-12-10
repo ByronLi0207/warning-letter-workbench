@@ -179,12 +179,20 @@ def _read_decision_csv(path: Path):
                 continue
             if fieldnames is None:
                 fieldnames = cells
-                seen = set()
+                seen = {}
                 for column, name in enumerate(fieldnames, 1):
-                    if not name or name in seen:
+                    normalized = name.strip().casefold()
+                    if not normalized:
                         raise ValueError(f"line {line}, column {column}: Restore the unique header from the exported queue.")
-                    seen.add(name)
-                if missing := sorted(_REQUIRED_COLUMNS - seen):
+                    if normalized in seen:
+                        previous, previous_name = seen[normalized]
+                        raise ValueError(
+                            f"line {line}, columns {previous} ({previous_name!r}) and {column} ({name!r}): "
+                            "Conflicting headers. Reconcile the values and keep one column. "
+                            "Use the original queue header for review fields."
+                        )
+                    seen[normalized] = column, name
+                if missing := sorted(_REQUIRED_COLUMNS - set(fieldnames)):
                     raise ValueError(f"line {line}, column {missing[0]!r}: Restore the missing header from the exported queue.")
                 continue
             if len(cells) < len(fieldnames):
