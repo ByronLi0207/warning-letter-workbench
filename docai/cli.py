@@ -5,12 +5,14 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 import tempfile
 from datetime import date
+from itertools import chain
 from pathlib import Path
 
 from .evaluate import evaluate, format_metrics
-from .export import export_records, read_jsonl, write_json
+from .export import _csv_lines, export_records, read_jsonl, write_json
 from .extract import DEFAULT_THRESHOLD, extract
 from .frame import manifest_window, validate_source_frame
 from .search import search_letters
@@ -130,11 +132,28 @@ def _score(args: argparse.Namespace) -> int:
 
 
 def _collect(args: argparse.Namespace) -> int:
-    from .source import collect
+    from .source import collect, collect_urls
 
-    collect(args.start, args.end, args.cache, args.output, args.manifest, limit=args.limit,
-            pacing_dir=args.pacing_dir, reviewed_names_path=args.reviewed_names)
-    return 0
+    if args.urls is None:
+        collect(args.start, args.end, args.cache, args.output, args.manifest,
+                limit=120 if args.limit is None else args.limit,
+                pacing_dir=args.pacing_dir, reviewed_names_path=args.reviewed_names)
+        return 0
+
+    results = collect_urls(args.urls, args.cache, args.output, args.manifest,
+                           pacing_dir=args.pacing_dir, reviewed_names_path=args.reviewed_names)
+    collected = sum(result.status == "collected" for result in results)
+    print(f"Collected {collected} of {len(results)} URL-list entries.", flush=True)
+    if args.details:
+        header = ("file", "line", "column", "source_url", "status", "reason")
+        rows = ((args.urls.name, result.line, result.column, result.source_url, result.status, result.reason)
+                for result in results)
+        sys.stdout.writelines(_csv_lines(chain((header,), rows)))
+    else:
+        for result in results:
+            if result.status == "invalid":
+                print(f"{args.urls}: line {result.line}, column {result.column}: {result.reason}", file=sys.stderr)
+    return int(collected != len(results))
 
 
 def _import_review(args: argparse.Namespace) -> int:
@@ -199,14 +218,16 @@ def _parser() -> argparse.ArgumentParser:
     search.set_defaults(handler=search_letters)
 
     refresh = commands.add_parser("collect", help="Collect and cache public FDA letters")
-    refresh.add_argument("--start", type=date.fromisoformat, required=True, help="First issue date")
-    refresh.add_argument("--end", type=date.fromisoformat, required=True, help="Last issue date")
+    refresh.add_argument("--start", type=date.fromisoformat, help="First issue date for archive collection")
+    refresh.add_argument("--end", type=date.fromisoformat, help="Last issue date for archive collection")
+    refresh.add_argument("--urls", type=Path, help="UTF-8 file with one FDA warning letter URL per line")
+    refresh.add_argument("--details", action="store_true", help="Show URL-list results as CSV after the summary")
     refresh.add_argument("--cache", type=Path, default=Path(".cache/fda"))
     refresh.add_argument("--pacing-dir", type=Path, help="Shared project-local FDA host pacing directory")
     refresh.add_argument("--reviewed-names", type=Path, help="Private reviewed-name configuration JSON")
     refresh.add_argument("--output", type=Path, default=COLLECTED_SNAPSHOT)
     refresh.add_argument("--manifest", type=Path, default=COLLECTED_MANIFEST)
-    refresh.add_argument("--limit", type=int, default=120, help="Maximum letter targets")
+    refresh.add_argument("--limit", type=int, help="Maximum archive letter targets (default: 120)")
     refresh.set_defaults(handler=_collect)
     return parser
 
@@ -214,6 +235,14 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
+    if args.command == "collect":
+        archive_options = ("start", "end", "limit")
+        if args.urls is not None and any(getattr(args, option) is not None for option in archive_options):
+            parser.error("collect --urls cannot be combined with --start, --end, or --limit")
+        if args.urls is None:
+            missing = [f"--{option}" for option in ("start", "end") if getattr(args, option) is None]
+            if missing:
+                parser.error(f"the following arguments are required: {', '.join(missing)}")
     try:
         return args.handler(args)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:

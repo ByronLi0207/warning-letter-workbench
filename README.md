@@ -54,6 +54,23 @@ The collector follows fda.gov's robots policy and waits at least 30 seconds betw
 
 The [analyst runbook](notes/runbook.md) shows how to merge reviewed decisions into a private build.
 
+## Collect a list of FDA links
+
+Use a UTF-8 text file with one HTTPS FDA warning letter URL per line. Blank lines are ignored.
+Run this example with two public FDA letters from the cloned repository root.
+
+```sh
+uv run docai collect --urls examples/urls.txt
+```
+
+```text
+Collected 2 of 2 URL-list entries.
+```
+
+Add `--details` for a CSV after the summary with file, line, column, source URL, status and reason. The command exits with status 1 if any entry is invalid, failed or skipped.
+
+Successful letters go to `build/source/fda_letters.jsonl` with `build/source/source_manifest.json`. Run the `build` command above with `--output build/targets` and omit `--report-month`. Use `--input build/targets` with `search`.
+
 ## Search from the command line
 
 Search a built bundle with `--input build` or pass a letters CSV directly. This example uses fictional records.

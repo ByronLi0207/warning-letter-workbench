@@ -1,0 +1,164 @@
+import csv
+import json
+from io import BytesIO
+from types import SimpleNamespace
+from urllib.error import HTTPError
+
+import pytest
+
+from docai import source
+from docai.cli import main
+
+
+def install_fda_fixture(monkeypatch, responses, *, robots=b"User-agent: *\nDisallow: /admin/\n"):
+    clock = [source.time.time()]
+    requests = []
+
+    def sleep(seconds):
+        clock[0] += seconds
+
+    class Opener:
+        def open(self, request, timeout):
+            url = request.full_url
+            requests.append((url, clock[0]))
+            response = robots if url == source.ROBOTS_URL else responses[url]
+            if isinstance(response, int):
+                raise HTTPError(url, response, "Fixture response", None, None)
+            return BytesIO(response)
+
+    monkeypatch.setattr(source, "time", SimpleNamespace(time=lambda: clock[0], sleep=sleep))
+    monkeypatch.setattr(source, "build_opener", lambda *handlers: Opener())
+    return requests
+
+
+def letter_page(company, date, cfr):
+    return f"""
+    <p class="content-type-label">Warning Letter</p>
+    <h1 class="content-title">{company}<span><time datetime="{date}T12:00:00Z">{date}</time></span></h1>
+    <dl><dt>Issuing Office:</dt><dd>Human Foods Program</dd>
+      <dt>Product:</dt><dd>Dietary Supplements</dd></dl>
+    <div class="field--name-body">
+      <p>Following its inspection of your facility, FDA determined that your dietary supplement
+        batch records lacked test results. You did not establish specifications under 21 CFR {cfr}.</p>
+      <p>Provide your corrective actions and explain how you will verify the revised procedures.</p>
+    </div>
+    """.encode()
+
+
+def read_details(output):
+    summary, *lines = output.splitlines()
+    reader = csv.DictReader(lines)
+    assert reader.fieldnames == ["file", "line", "column", "source_url", "status", "reason"]
+    return summary, list(reader)
+
+
+def test_url_collection_is_paced_and_feeds_build_and_search(tmp_path, monkeypatch, capsys):
+    prefix = source.ORIGIN + source.LETTER_PATH
+    first, second = prefix + "cedar-inlet-nutrition", prefix + "alder-bay-products"
+    requests = install_fda_fixture(monkeypatch, {
+        first: letter_page("Cedar Inlet Nutrition LLC", "2025-03-20", "111.70"),
+        second: letter_page("Alder Bay Products LLC", "2025-03-22", "111.75"),
+    }, robots=b"User-agent: *\nCrawl-delay: 45\nRequest-rate: 2/180\n")
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "urls.txt").write_text(f"{first}\n{second}\n", encoding="utf-8")
+
+    assert main(["collect", "--urls", "urls.txt"]) == 0
+    output = capsys.readouterr()
+    assert output.out.splitlines()[0] == "Collected 2 of 2 URL-list entries."
+    assert "source_url,status,reason" not in output.out
+    assert not output.err
+    assert [url for url, _ in requests] == [source.ROBOTS_URL, first, second]
+    # Two requests per 180 seconds gives 90 seconds between starts, above the 45-second crawl delay.
+    intervals = [later[1] - earlier[1] for earlier, later in zip(requests, requests[1:])]
+    assert intervals == [90, 90]
+
+    snapshot = "build/source/fda_letters.jsonl"
+    manifest = "build/source/source_manifest.json"
+    assert main(["build", "--input", snapshot, "--manifest", manifest, "--output", "build/targets"]) == 0
+    output = capsys.readouterr()
+    assert output.out.startswith("Extracted 2 letters,")
+    rows = {row["source_url"]: row for row in map(json.loads, (tmp_path / "build/targets/letters.jsonl").read_text().splitlines())}
+    fields = rows[first]["fields"]
+    assert fields["office"]["value"] == "Human Foods Program"
+    assert fields["company"]["method"] == "letter_page_metadata"
+    assert fields["letter_date"]["evidence"] == ["FDA letter page Letter issue date: 2025-03-20"]
+    assert fields["cfr"]["value"] == ["111.70"]
+    assert "21 CFR 111.70" in fields["cfr"]["evidence"][0]
+    assert main(["search", "--input", "build/targets", "--company", "cedar inlet", "--cfr", "111.70"]) == 0
+    output = capsys.readouterr()
+    assert "2025-03-20  Cedar Inlet Nutrition LLC" in output.out
+    assert "Matched 1 of 2 letters." in output.out
+
+
+def test_dirty_url_list_reports_physical_lines_and_continues(tmp_path, monkeypatch, capsys):
+    prefix = source.ORIGIN + source.LETTER_PATH
+    first, missing, blocked, unsupported = [prefix + slug for slug in ("cedar-inlet", "missing", "blocked", "pdf")]
+    requests = install_fda_fixture(monkeypatch, {
+        first: letter_page("Cedar Inlet Nutrition LLC", "2025-03-20", "111.70"),
+        missing: 404,
+        unsupported: b"<div role='main'>Download the PDF.</div>",
+    }, robots=f"User-agent: *\nDisallow: {source.LETTER_PATH}blocked\n".encode())
+    monkeypatch.chdir(tmp_path)
+    dirty = [
+        ("  HTTPS://FDA.GOV" + source.LETTER_PATH + "cedar-inlet/?from=alerts#page  ").encode(),
+        b"  ",
+        ("\t" + first).encode(),
+        b"  https://www.fda.gov.example.invalid/letter",
+        b"\"https://www.fda.gov/letter\" extra",
+        b"  \xff",
+        missing.encode(),
+        blocked.encode(),
+        unsupported.encode(),
+    ]
+    (tmp_path / "dirty.txt").write_bytes(b"\xef\xbb\xbf" + b"\r\n".join(dirty) + b"\r\n")
+
+    assert main(["collect", "--urls", "dirty.txt", "--details"]) == 1
+    output = capsys.readouterr()
+    summary, details = read_details(output.out)
+    assert summary == "Collected 1 of 8 URL-list entries."
+    assert {row["file"] for row in details} == {"dirty.txt"}
+    assert [(row["line"], row["column"], row["status"]) for row in details] == [
+        ("1", "3", "collected"), ("3", "2", "invalid"), ("4", "3", "invalid"), ("5", "1", "invalid"),
+        ("6", "3", "invalid"), ("7", "1", "failed"), ("8", "1", "failed"), ("9", "1", "failed"),
+    ]
+    assert details[0]["source_url"] == first
+    assert "duplicate of line 1" in details[1]["reason"]
+    assert "Use the original link on fda.gov" in details[2]["reason"]
+    assert "Paste one complete HTTPS" in details[3]["reason"]
+    assert "Save this line as UTF-8" in details[4]["reason"]
+    assert "HTTP 404" in details[5]["reason"]
+    assert "FDA crawl policy" in details[6]["reason"]
+    assert "missing warning letter text" in details[7]["reason"]
+    assert [url for url, _ in requests] == [source.ROBOTS_URL, first, missing, unsupported]
+
+    assert main(["collect", "--urls", "dirty.txt"]) == 1
+    output = capsys.readouterr()
+    assert "dirty.txt: line 3, column 2: Remove this duplicate of line 1." in output.err
+    assert "dirty.txt: line 4, column 3: Use the original link on fda.gov" in output.err
+
+
+def test_url_collection_stops_after_fda_forbids_requests(tmp_path, monkeypatch, capsys):
+    prefix = source.ORIGIN + source.LETTER_PATH
+    good, forbidden, skipped = [prefix + slug for slug in ("cedar-inlet", "forbidden", "skipped")]
+    requests = install_fda_fixture(monkeypatch, {
+        good: letter_page("Cedar Inlet Nutrition LLC", "2025-03-20", "111.70"), forbidden: 403,
+    })
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "urls.txt").write_text(f"{good}\n{forbidden}\n{skipped}\n", encoding="utf-8")
+
+    assert main(["collect", "--urls", "urls.txt", "--details"]) == 1
+    summary, details = read_details(capsys.readouterr().out)
+    assert summary == "Collected 1 of 3 URL-list entries."
+    assert [row["status"] for row in details] == ["collected", "failed", "skipped"]
+    assert "HTTP 403" in details[1]["reason"] and "HTTP 403" in details[2]["reason"]
+    assert [url for url, _ in requests] == [source.ROBOTS_URL, good, forbidden]
+    snapshot = (tmp_path / "build/source/fda_letters.jsonl").read_text()
+    assert [json.loads(row)["source_url"] for row in snapshot.splitlines()] == [good]
+
+
+@pytest.mark.parametrize("option", [("--start", "2025-01-01"), ("--end", "2025-12-31"), ("--limit", "1")])
+def test_collect_rejects_archive_options_with_url_list(option, capsys):
+    with pytest.raises(SystemExit) as error:
+        main(["collect", "--urls", "unread.txt", *option])
+    assert error.value.code == 2
+    assert "collect --urls cannot be combined" in capsys.readouterr().err

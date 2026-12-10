@@ -10,10 +10,12 @@ import tempfile
 import time
 import unicodedata
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
 from html import unescape
 from html.parser import HTMLParser
+from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urljoin, urlsplit
@@ -556,6 +558,131 @@ def _inventory(client: FDAClient, start: date, end: date) -> tuple[list[dict], l
 
 def _jsonl_bytes(rows: Iterable[dict]) -> bytes:
     return ''.join(json.dumps(row, ensure_ascii=False, sort_keys=True) + '\n' for row in rows).encode()
+
+
+@dataclass
+class URLResult:
+    line: int
+    column: int
+    source_url: str = ''
+    status: str = 'invalid'
+    reason: str = ''
+
+
+def _read_url_list(path: Path) -> list[URLResult]:
+    results = []
+    seen: dict[str, int] = {}
+    for number, raw in enumerate(path.read_bytes().splitlines(), 1):
+        try:
+            line = raw.decode('utf-8-sig' if number == 1 else 'utf-8')
+        except UnicodeDecodeError as error:
+            results.append(URLResult(number, error.start + 1, reason='Save this line as UTF-8 text.'))
+            continue
+        text = line.strip()
+        if not text:
+            continue
+        result = URLResult(number, len(line) - len(line.lstrip()) + 1)
+        results.append(result)
+        try:
+            parsed = urlsplit(text)
+        except ValueError:
+            parsed = None
+        if parsed is None or parsed.scheme != 'https' or not parsed.netloc or re.search(r'[\s\\\x00-\x1f\x7f]', text):
+            result.reason = 'Paste one complete HTTPS FDA warning letter URL on this line.'
+        elif parsed.netloc.lower() not in {'fda.gov', 'www.fda.gov'}:
+            result.reason = 'Use the original link on fda.gov or www.fda.gov, without credentials or a port.'
+        elif not re.fullmatch(re.escape(LETTER_PATH) + r'[A-Za-z0-9-]+/?', parsed.path):
+            result.reason = 'Use the link to an individual FDA warning letter page.'
+        else:
+            url = ORIGIN + parsed.path.rstrip('/')
+            if url in seen:
+                result.reason = f'Remove this duplicate of line {seen[url]}.'
+            else:
+                seen[url] = number
+                result.source_url = url
+                result.status = 'pending'
+    if not results:
+        raise ValueError(f'{path}: line 1, column 1: Add at least one FDA warning letter URL.')
+    return results
+
+
+def collect_urls(path: Path, cache_dir: Path, output: Path, manifest: Path, *,
+                 pacing_dir: Path | None = None, reviewed_names_path: Path | None = None) -> list[URLResult]:
+    """Collect only listed pages and publish any successful letters as one snapshot."""
+    validate_output_paths(output, manifest)
+    if path.resolve() in {target.resolve() for target in (output, manifest, manifest.with_name(FRAME))}:
+        raise ValueError(f'{path}: Use a URL list separate from the collection outputs.')
+    results = _read_url_list(path)
+    pending = [result for result in results if result.status == 'pending']
+    if not pending:
+        return results
+
+    reviewed_names = load_reviewed_names(reviewed_names_path)
+    client = FDAClient(cache_dir, pacing_dir=pacing_dir)
+    successes = []
+    latest = 0.0
+    stopped = ''
+    for result in pending:
+        if stopped:
+            result.status = 'skipped'
+            result.reason = stopped
+            continue
+        result.status = 'failed'
+        url = result.source_url
+        try:
+            payload = client.get(url)
+        except HTTPError as error:
+            result.reason = f'HTTP {error.code} from FDA.'
+            if error.code in {403, 429}:
+                stopped = f'Collection stopped after FDA returned HTTP {error.code}.'
+            elif error.code == 404:
+                result.reason += ' Check the link in the FDA archive.'
+        except CrawlPolicyError:
+            result.reason = 'Source or redirect disallowed by FDA crawl policy.'
+        except (TimeoutError, URLError, HTTPException):
+            result.reason = 'Request to FDA failed. Retry later.'
+        except ValueError:
+            result.reason = 'FDA response or collector cache data was invalid.'
+        else:
+            try:
+                letter = normalize_letter({'source_url': url}, payload, reviewed_names=reviewed_names)
+            except ValueError:
+                result.reason = 'FDA warning letter metadata was invalid.'
+            else:
+                if letter is None:
+                    result.reason = 'Unsupported or missing warning letter text. Check the FDA page directly.'
+                else:
+                    successes.append({**letter, 'metadata_source': 'letter_page'})
+                    latest = max(latest, client.path_for(url).stat().st_mtime)
+                    result.status = 'collected'
+        if client.rules is None:
+            result.reason += ' FDA robots rules could not be loaded.'
+            stopped = stopped or 'Collection stopped because FDA robots rules could not be loaded.'
+
+    aliases = private_source_ids(
+        ({'source_url': result.source_url} for result in pending), cache_dir / PRIVATE_SOURCE_MAP,
+        detail_rows=successes, previous_mapping_path=cache_dir / PREVIOUS_SOURCE_MAP, reviewed_names=reviewed_names,
+    )
+    for result in pending:
+        result.source_url = aliases.get(result.source_url, result.source_url)
+    if successes:
+        snapshot = _jsonl_bytes(publish_source_record(letter, aliases, reviewed_names=reviewed_names)
+                                for letter in successes)
+        metadata = {
+            'collection': 'url-list',
+            'crawl_delay_seconds': client.rules.delay,
+            'documents': len(successes),
+            'privacy_policy': PRIVACY_POLICY,
+            'protected_source_sha256': PROTECTED_DIGEST_METHOD,
+            'redistribution_policy_url': POLICY_URL,
+            'retrieved_at': datetime.fromtimestamp(latest, tz=timezone.utc).isoformat(timespec='seconds'),
+            'robots_sha256': digest(client.path_for(ROBOTS_URL).read_bytes()),
+            'robots_url': ROBOTS_URL,
+            'snapshot_sha256': digest(snapshot),
+        }
+        manifest_bytes = (json.dumps(metadata, indent=2, sort_keys=True) + '\n').encode()
+        publish_snapshot(output, manifest, snapshot, manifest_bytes, b'')
+    return results
 
 
 def collect(start: date, end: date, cache_dir: Path, output: Path, manifest: Path, *,

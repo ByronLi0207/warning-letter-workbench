@@ -452,13 +452,17 @@ def extract(source: dict, threshold: float = DEFAULT_THRESHOLD, *, review_all_to
     if not 0 <= threshold <= 1:
         raise ValueError("Review threshold must be between 0 and 1.")
     url = source["source_url"]
+    from_letter_page = source.get("metadata_source") == "letter_page"
+    metadata = source.get("letter_page", {}) if from_letter_page else source
+    metadata_origin = "FDA letter page" if from_letter_page else "FDA archive"
+    metadata_method = "letter_page_metadata" if from_letter_page else "archive_metadata"
     fields = {}
     for name, label in (
         ("company", "Company name"),
         ("letter_date", "Letter issue date"),
         ("office", "Issuing office"),
     ):
-        raw = source.get(name)
+        raw = metadata.get(name)
         value = _text(raw) if raw else None
         if name == "letter_date" and value:
             try:
@@ -466,12 +470,12 @@ def extract(source: dict, threshold: float = DEFAULT_THRESHOLD, *, review_all_to
             except ValueError:
                 value = None
         protected_company = name == "company" and url.startswith("urn:docai:source:")
-        evidence_prefix = "Published recipient alias" if protected_company else f"FDA archive {label}"
+        evidence_prefix = "Published recipient alias" if protected_company else f"{metadata_origin} {label}"
         fields[name] = _field(
             value,
             0.99 if value else 0.0,
             [f"{evidence_prefix}: {value}"] if value else [],
-            "privacy_alias" if protected_company else "archive_metadata",
+            "privacy_alias" if protected_company else metadata_method,
             threshold,
         )
 
