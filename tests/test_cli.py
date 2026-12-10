@@ -20,7 +20,7 @@ def test_help_describes_search_and_lists_collector_default_paths(capsys):
     assert terminated.value.code == 0
     help_text = " ".join(capsys.readouterr().out.split())
     for path in (".cache/fda", "build/source/fda_letters.jsonl", "build/source/source_manifest.json"):
-        assert f"default: {path}" in help_text
+        assert f"default: {Path(path)}" in help_text
 
 
 @pytest.mark.parametrize("existing", [None, "source_manifest.json"])
@@ -39,8 +39,8 @@ def test_build_names_missing_collector_inputs_and_how_to_supply_them(tmp_path, m
 
     error = capsys.readouterr().err
     assert terminated.value.code == 1
-    assert "build/source/fda_letters.jsonl" in error
-    assert ("build/source/source_manifest.json" in error) == (existing is None)
+    assert str(Path("build/source/fda_letters.jsonl")) in error
+    assert (str(Path("build/source/source_manifest.json")) in error) == (existing is None)
     assert "docai collect" in error
     assert "--input" in error and "--manifest" in error
     assert not (tmp_path / "build" / "refresh").exists()
@@ -86,7 +86,7 @@ def test_demo_points_to_the_page_without_scoring(tmp_path, monkeypatch, capsys):
     ]) == 0
     assert capsys.readouterr().out.splitlines() == [
         "Extracted 119 letters, routed 147 fields to review.",
-        "Open build/index.html in your browser.",
+        f"Open {Path('build/index.html')} in your browser.",
     ]
     assert (tmp_path / "build/index.html").is_file()
     assert not (tmp_path / "build/metrics.json").exists()

@@ -108,18 +108,27 @@ def _table(rows: Iterable[dict[str, str]], status_column: str | None) -> None:
         print("  ".join(cell.ljust(width) for cell, width in zip(cells, widths)).rstrip())
 
 
-def _write_xlsx(path: Path, source: Path, header_line: int, headers: list[str], matches, *, links=()) -> None:
+def _write_xlsx(path: Path, source: Path, header_line: int, headers: list[str], matches, *,
+                links=(), dates=(), notes=()) -> None:
     from xlsxwriter import Workbook
     from xlsxwriter.exceptions import XlsxWriterException
 
     try:
-        with Workbook(path, {"tmpdir": str(path.parent), "constant_memory": True}) as workbook:
+        options = {"tmpdir": str(path.parent), "constant_memory": True, "default_date_format": "yyyy-mm-dd"}
+        with Workbook(path, options) as workbook:
             sheet = workbook.add_worksheet("Letters")
+            for column, header in enumerate(headers):
+                if header in dates:
+                    sheet.set_column(column, column, len(header) + 2)
             rows = chain(((header_line, headers),), ((line, row.values()) for line, row in matches))
             for index, (line, cells) in enumerate(rows):
                 for column, value in enumerate(cells):
+                    if value is None:
+                        continue
                     if index and value and headers[column] in links:
                         status = sheet.write_url(index, column, value)
+                    elif index and headers[column] in dates and value >= "1900-01-01":
+                        status = sheet.write_datetime(index, column, date.fromisoformat(value))
                     elif isinstance(value, int):
                         status = sheet.write_number(index, column, value)
                     else:
@@ -134,6 +143,14 @@ def _write_xlsx(path: Path, source: Path, header_line: int, headers: list[str], 
                             f"{source.name}: line {line}, column {headers[column]!r}: {reason}. "
                             "Shorten the input or export to CSV."
                         )
+            if notes:
+                note_sheet = workbook.add_worksheet("Notes")
+                note_sheet.set_column(0, 0, max(len(label) for label, _ in notes) + 2)
+                for row, (label, value) in enumerate(notes):
+                    note_sheet.write_string(row, 0, label)
+                    if note_sheet.write_string(row, 1, value):
+                        raise ValueError(f"XLSX note {label!r} exceeds 32,767 characters. "
+                                         "Shorten the input or export to CSV.")
     except XlsxWriterException as error:
         raise ValueError(f"Could not write XLSX: {error}") from error
 

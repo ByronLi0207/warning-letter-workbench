@@ -1,5 +1,6 @@
 import codecs
 import csv
+from datetime import date
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
@@ -16,7 +17,6 @@ HEADERS = (
 OUTPUT_HEADERS = [
     "Posted Date", "Letter Issue Date", "Posting Lag (days)", "Company Name", "Issuing Office",
     "Subject", "Warning Letter URL", "Response Letter URL", "Closeout Letter URL",
-    "Window Start", "Window End", "Subject Must Contain",
 ]
 
 
@@ -71,23 +71,32 @@ def test_posted_window_filters_by_posting_date_and_keeps_handoff_keys(tmp_path, 
     assert [row["Company Name"] for row in rows] == ["Example Aster Lab, QC", "Example Ridge Lab"]
     assert [row["Response Letter URL"] for row in rows] == [response, ""]
     assert [row["Closeout Letter URL"] for row in rows] == ["", ORIGIN + closeout]
-    assert {tuple(row[key] for key in OUTPUT_HEADERS[-3:]) for row in rows} == {
-        ("2026-12-01", "2026-12-08", "CGMP | Finished Pharmaceuticals"),
-    }
-
     assert main(command(source, output)) == 0
     with output.open(encoding="utf-8-sig", newline="") as handle:
         all_rows = list(csv.DictReader(handle))
     assert len(all_rows) == 3
     assert all_rows[1]["Letter Issue Date"] == all_rows[1]["Posting Lag (days)"] == ""
-    assert all_rows[1]["Subject Must Contain"] == ""
 
     assert main(command(source, output, "--subject", "Unlisted subject")) == 0
     with output.open(encoding="utf-8-sig", newline="") as handle:
         assert list(csv.reader(handle)) == [OUTPUT_HEADERS]
 
 
-def test_posted_workbook_has_links_and_treats_input_as_text(tmp_path, capsys):
+def test_posted_csv_omits_empty_columns_and_preserves_zero_lag(tmp_path):
+    source = tmp_path / "fda.csv"
+    output = tmp_path / "handoff.csv"
+    write_input(source, [HEADERS, ["2026-12-04", "2026-12-04", "Example Lab", "", "", "", "",
+                                   "https://example.org/letter/001"]])
+
+    assert main(command(source, output)) == 0
+    with output.open(encoding="utf-8-sig", newline="") as handle:
+        assert list(csv.reader(handle)) == [
+            ["Posted Date", "Letter Issue Date", "Posting Lag (days)", "Company Name", "Warning Letter URL"],
+            ["2026-12-04", "2026-12-04", "0", "Example Lab", "https://example.org/letter/001"],
+        ]
+
+
+def test_posted_workbook_has_links_typed_dates_and_notes(tmp_path, capsys):
     source = tmp_path / "fda.csv"
     output = tmp_path / "handoff.xlsx"
     letter = "https://example.org/letter/001"
@@ -95,19 +104,39 @@ def test_posted_workbook_has_links_and_treats_input_as_text(tmp_path, capsys):
     closeout = "https://example.org/closeout/001"
     headers = ["posted_date", "letter_date", "company", "issuing_office", "subject", "response_letter",
                "closeout_letter", "source_url"]
-    write_input(source, [headers, ["2026-12-01", "2026-12-01", "=1+1", "CDER", "Sample", response, closeout, letter]])
-    assert main(command(source, output)) == 0
+    write_input(source, [
+        headers,
+        ["2026-12-02", "2026-12-02", "=1+1", "CDER", "Sample QA", response, closeout, letter],
+        ["2026-12-01", "", "Example Lab", "CDER", "Sample QA", "", "", letter],
+    ])
+    assert main(command(source, output, "--subject", "Sample", "--subject", "QA")) == 0
     assert capsys.readouterr().out.splitlines() == [
-        "Selected 1 of 1 letter posted from 2026-12-01 through 2026-12-08 (1 input row).",
+        "Selected 2 of 2 letters posted from 2026-12-01 through 2026-12-08 (2 input rows).",
         f"Wrote {output}.",
     ]
     with ZipFile(output) as workbook:
         sheet = ElementTree.fromstring(workbook.read("xl/worksheets/sheet1.xml"))
         relationships = ElementTree.fromstring(workbook.read("xl/worksheets/_rels/sheet1.xml.rels"))
+        styles = ElementTree.fromstring(workbook.read("xl/styles.xml"))
+        notes = ElementTree.fromstring(workbook.read("xl/worksheets/sheet2.xml"))
     assert {node.attrib["Target"] for node in relationships} == {letter, response, closeout}
+    assert [cell.text for cell in sheet.findall(".//{*}row[@r='1']/{*}c/{*}is/{*}t")] == OUTPUT_HEADERS
     assert not sheet.findall(".//{*}f")
+    for position in ("A2", "B2"):
+        cell = sheet.find(f".//{{*}}c[@r='{position}']")
+        serial = (date(2026, 12, 2) - date(1899, 12, 30)).days
+        assert int(cell.find("{*}v").text) == serial
+        style = styles.find("{*}cellXfs")[int(cell.attrib["s"])]
+        date_format = styles.find(f".//{{*}}numFmt[@numFmtId='{style.attrib['numFmtId']}']")
+        assert date_format.attrib["formatCode"] == "yyyy-mm-dd"
     assert sheet.find(".//{*}c[@r='C2']/{*}v").text == "0"
     assert sheet.find(".//{*}c[@r='D2']/{*}is/{*}t").text == "=1+1"
+    assert sheet.find(".//{*}c[@r='B3']") is None
+    assert sheet.find(".//{*}c[@r='C3']") is None
+    assert [cell.text for cell in notes.findall(".//{*}t")] == [
+        "Posting window", "2026-12-01 through 2026-12-08",
+        "Subject must contain all", "Sample | QA",
+    ]
 
 
 @pytest.mark.parametrize(("header", "row", "location", "repair"), [

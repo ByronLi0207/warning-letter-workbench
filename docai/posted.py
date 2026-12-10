@@ -25,9 +25,9 @@ INPUT_COLUMNS = {
     "Closeout Letter URL": ("closeout letter", "closeout url"),
 }
 LINK_COLUMNS = ("Warning Letter URL", "Response Letter URL", "Closeout Letter URL")
+DATE_COLUMNS = ("Posted Date", "Letter Issue Date")
 OUTPUT_COLUMNS = [
-    "Posted Date", "Letter Issue Date", "Posting Lag (days)", "Company Name", "Issuing Office",
-    "Subject", *LINK_COLUMNS, "Window Start", "Window End", "Subject Must Contain",
+    *DATE_COLUMNS, "Posting Lag (days)", "Company Name", "Issuing Office", "Subject", *LINK_COLUMNS,
 ]
 HEADER_NAMES = {
     name: label
@@ -98,7 +98,6 @@ def posted_letters(args: Namespace) -> int:
     matches = []
     total = 0
     in_window = 0
-    subject_filter = " | ".join(terms)
     with closing(_csv_rows(source)) as rows:
         header_line, headers = next(rows, (1, []))
         columns = _header_columns(source, header_line, headers)
@@ -122,12 +121,10 @@ def posted_letters(args: Namespace) -> int:
                 continue
             issued = _list_date(row["Letter Issue Date"], f"{where} 'Letter Issue Date'", allow_blank=True)
             row["Posted Date"] = posted.isoformat()
-            row["Letter Issue Date"] = issued.isoformat() if issued else ""
-            row["Posting Lag (days)"] = (posted - issued).days if issued else ""
+            row["Letter Issue Date"] = issued.isoformat() if issued else None
+            row["Posting Lag (days)"] = (posted - issued).days if issued else None
             for label in LINK_COLUMNS:
                 row[label] = _link(row[label], f"{where} {label!r}", allow_blank=label != "Warning Letter URL")
-            row["Window Start"], row["Window End"] = start.isoformat(), end.isoformat()
-            row["Subject Must Contain"] = subject_filter
             matches.append((line, {label: row[label] for label in OUTPUT_COLUMNS}))
 
     matches.sort(key=lambda match: match[1]["Posted Date"], reverse=True)
@@ -135,9 +132,17 @@ def posted_letters(args: Namespace) -> int:
     with tempfile.TemporaryDirectory(prefix=".docai-posted-", dir=output.parent) as temporary:
         staged = Path(temporary) / output.name
         if suffix == ".xlsx":
-            _write_xlsx(staged, source, header_line, OUTPUT_COLUMNS, matches, links=LINK_COLUMNS)
+            notes = (
+                ("Posting window", f"{start} through {end}"),
+                ("Subject must contain all", " | ".join(terms) if terms else "No filter"),
+            )
+            _write_xlsx(staged, source, header_line, OUTPUT_COLUMNS, matches,
+                        links=LINK_COLUMNS, dates=DATE_COLUMNS, notes=notes)
         else:
-            _write_csv(staged, OUTPUT_COLUMNS, (row.values() for _, row in matches), encoding="utf-8-sig")
+            columns = [label for label in OUTPUT_COLUMNS
+                       if not matches or any(row[label] not in (None, "") for _, row in matches)]
+            _write_csv(staged, columns, ([row[label] for label in columns] for _, row in matches),
+                       encoding="utf-8-sig")
         staged.replace(output)
 
     letter_noun = "letter" if in_window == 1 else "letters"
