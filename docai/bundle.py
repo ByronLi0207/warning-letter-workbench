@@ -15,7 +15,7 @@ _LAUNCHER = ".docai-open.html"
 _REQUIRED = {"index.html", "source-manifest.json", "letters.jsonl"}
 _LEGACY_FILES = _REQUIRED | {
     ".nojekyll", "app.js", "data.js", "letter.schema.json", "letters.csv", "metrics.json",
-    "review-queue.csv", "review-audit.jsonl", "styles.css", "trend-report.pdf", FRAME,
+    "review-queue.csv", "review-audit.jsonl", "styles.css", "sample-overview.pdf", "trend-report.pdf", FRAME,
 }
 
 
@@ -96,10 +96,14 @@ def _managed_publication(output: Path, files: dict[str, bytes]) -> Path:
         _replace_link(current, prior)
     version = _stage(state, files, namespace=launcher_identity)
     _launcher(output, version)
-    for name in sorted(files.keys() | previous | legacy.keys()):
+    aliases = previous | legacy.keys()
+    for name in sorted(files.keys() | aliases):
         target = current / (_LAUNCHER if name == "index.html" else name)
         _replace_link(output / name, target)
     _replace_link(current, version)
+    # Older pinned pages read their own files. Remove retired top-level links.
+    for name in aliases - files.keys():
+        (output / name).unlink(missing_ok=True)
     return version
 
 

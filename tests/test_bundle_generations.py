@@ -6,10 +6,10 @@ import pytest
 from docai import bundle
 
 
-def staging(parent, value, *, metrics=True):
+def staging(parent, value, *, metrics=True, overview="sample-overview.pdf"):
     stage = parent / value
     stage.mkdir()
-    for name in ("index.html", "source-manifest.json", "letters.jsonl", "trend-report.pdf"):
+    for name in ("index.html", "source-manifest.json", "letters.jsonl", overview):
         (stage / name).write_text(value)
     if metrics:
         (stage / "metrics.json").write_text(value)
@@ -17,7 +17,7 @@ def staging(parent, value, *, metrics=True):
 
 
 def test_managed_generation_preserves_legacy_outputs_on_interrupt(tmp_path, monkeypatch):
-    output = staging(tmp_path, "previous")
+    output = staging(tmp_path, "previous", overview="trend-report.pdf")
     working = output / "source"
     working.mkdir()
     (working / "cache.json").write_text("unrelated")
@@ -39,6 +39,7 @@ def test_managed_generation_preserves_legacy_outputs_on_interrupt(tmp_path, monk
     assert previous != output
     assert (output / "metrics.json").read_text() == "previous"
     assert (output / "source-manifest.json").read_text() == "previous"
+    assert (output / "trend-report.pdf").read_text() == "previous"
     assert previous.name in (output / "index.html").read_text()
     assert (working / "cache.json").read_text() == "unrelated"
 
@@ -46,9 +47,11 @@ def test_managed_generation_preserves_legacy_outputs_on_interrupt(tmp_path, monk
     assert bundle.pin_bundle(output) == active
     assert (output / "source-manifest.json").read_text() == "new"
     assert (output / "letters.jsonl").read_text() == "new"
-    assert (output / "trend-report.pdf").read_text() == "new"
+    assert (output / "sample-overview.pdf").read_text() == "new"
+    assert not (output / "trend-report.pdf").is_symlink()
+    assert (previous / "trend-report.pdf").read_text() == "previous"
     assert active.name in (output / "index.html").read_text()
-    assert not (output / "metrics.json").exists()
+    assert not (output / "metrics.json").is_symlink()
     assert (previous / "metrics.json").read_text() == "previous"
     assert (working / "cache.json").read_text() == "unrelated"
 
@@ -68,7 +71,7 @@ def test_concurrent_managed_publications_expose_whole_versions(tmp_path):
         manifest = (version / "source-manifest.json").read_bytes()
         assert (version / "letters.jsonl").read_bytes() == manifest
         assert (version / "metrics.json").read_bytes() == manifest
-        assert (version / "trend-report.pdf").read_bytes() == manifest
+        assert (version / "sample-overview.pdf").read_bytes() == manifest
     assert len(set(published)) == 2
 
 
@@ -89,7 +92,7 @@ def test_launcher_update_creates_new_version_without_modifying_old_generation(tm
 
 
 def test_static_exchange_keeps_prior_tree_on_interrupt(tmp_path, monkeypatch):
-    output = staging(tmp_path, "previous")
+    output = staging(tmp_path, "previous", overview="trend-report.pdf")
     pending = staging(tmp_path, "new", metrics=False)
     exchange = bundle._exchange_directories
 
@@ -106,6 +109,8 @@ def test_static_exchange_keeps_prior_tree_on_interrupt(tmp_path, monkeypatch):
     assert (output / "letters.jsonl").read_text() == "new"
     assert (output / "index.html").read_text() == "new"
     assert not (output / "metrics.json").exists()
+    assert not (output / "trend-report.pdf").exists()
+    assert (output / "sample-overview.pdf").read_text() == "new"
     assert all(not artifact.is_symlink() for artifact in output.iterdir())
 
 

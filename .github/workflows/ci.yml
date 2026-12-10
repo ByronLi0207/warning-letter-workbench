@@ -10,17 +10,27 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.13"]
+    env:
+      UV_PYTHON: ${{ matrix.python }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --locked
+      - name: Unit tests
+        if: matrix.python != '3.11'
+        run: uv run --no-sync --offline pytest -q
       - name: Tests, rebuild, and compare with docs/
+        if: matrix.python == '3.11'
         run: bash scripts/ci.sh
       - name: Browser check of the built page
+        if: matrix.python == '3.11'
         env:
           PLAYWRIGHT_BROWSERS_PATH: build/chromium
         run: |
           node --check docai/assets/app.js
           npm install --prefix build/browser-tool --no-save --no-package-lock --ignore-scripts playwright@1.65.0
           build/browser-tool/node_modules/.bin/playwright install --with-deps --only-shell chromium
-          node scripts/browser_smoke.cjs build/ci --documented
+          node scripts/browser_smoke.cjs build/ci

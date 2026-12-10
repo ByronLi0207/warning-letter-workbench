@@ -1,11 +1,10 @@
-"""Verify public source membership, reproducible draws, and reference evidence."""
+"""Rebuild the static demo with additional reference checks for CI."""
 
 import json
 from pathlib import Path
 
-from docai.export import read_jsonl
+from docai.cli import GOLD, _build, _parser
 from docai.extract import FIELDS
-from docai.frame import validate_source_frame
 from docai.taxonomy import CATEGORIES, TOPICS
 from eval.sample import HISTORICAL_SAMPLE_METHOD, PUBLIC_SAMPLE_METHOD, draw_sample, historical_sample
 
@@ -15,13 +14,7 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def main():
-    root = Path("data")
-    manifest = json.loads((root / "source_manifest.json").read_text(encoding="utf-8"))
-    require(isinstance(manifest, dict), "Source manifest must be a JSON object.")
-    corpus = read_jsonl(root / "fda_letters.jsonl", expected_sha256=manifest.get("snapshot_sha256"),
-                        validate_paragraphs=True)
-    population = validate_source_frame(manifest, root, corpus, require_acquisition=True)
+def check_references(manifest, corpus, population, labels):
     selected = manifest["selected_urls"]
     by_url = {row["source_url"]: row for row in corpus}
 
@@ -32,7 +25,6 @@ def main():
     else:
         expected = draw_sample(selected, sample["sample_size"], sample["seed"])
     require(sample == expected, "The evaluation membership cannot be verified.")
-    labels = read_jsonl(Path("eval/gold.jsonl"))
     available = [url for url in expected["source_urls"] if url in by_url]
     require(len(labels) >= 60 and [row["source_url"] for row in labels] == available,
             "Gold labels must cover at least 60 available references in published sample order.")
@@ -52,8 +44,12 @@ def main():
                 "An annotated evidence location is empty or outside the source body.")
     print(f"Verified source frame ({len(population.rows)}), acquisition sample ({len(corpus)}), "
           f"and evaluation references ({len(labels)}).")
-    print(f"Frozen data SHA-256: {manifest['snapshot_sha256']}")
+
+
+def main():
+    args = _parser().parse_args(["demo", "--static", "--output", "build/ci", "--gold", str(GOLD)])
+    return _build(args, check_reference=check_references)
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

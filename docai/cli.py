@@ -23,7 +23,7 @@ COLLECTED_SNAPSHOT = Path("build/source/fda_letters.jsonl")
 COLLECTED_MANIFEST = Path("build/source/source_manifest.json")
 
 
-def _build(args: argparse.Namespace) -> int:
+def _build(args: argparse.Namespace, *, check_reference=None) -> int:
     from .bundle import publish_bundle
     from .presentation import render_dashboard, render_report
     from .snapshot import pin_inputs
@@ -46,12 +46,12 @@ def _build(args: argparse.Namespace) -> int:
     sources = read_jsonl(source_path, expected_sha256=manifest.get("snapshot_sha256"), validate_paragraphs=True)
     if not sources:
         raise ValueError("The source snapshot is empty.")
-    population = validate_source_frame(manifest, manifest_path.parent, sources)
+    population = validate_source_frame(
+        manifest, manifest_path.parent, sources, require_acquisition=check_reference is not None,
+    )
     expected_count = manifest.get("documents")
     if isinstance(expected_count, int) and expected_count != len(sources):
         raise ValueError("Source snapshot count disagrees with its manifest.")
-    if args.llm_model and args.gold:
-        raise ValueError("Evaluate the reproducible baseline with the model backend disabled.")
     destination = args.output or Path("build")
     resolved_destination = destination.resolve()
     docs_directory = Path("docs").resolve()
@@ -61,6 +61,9 @@ def _build(args: argparse.Namespace) -> int:
             raise ValueError("Choose an explicit private output directory outside docs for analyst decisions.")
         if args.gold:
             raise ValueError("Evaluate baseline extraction before applying analyst decisions.")
+    labels = read_jsonl(args.gold) if args.gold else None
+    if check_reference is not None:
+        check_reference(manifest, sources, population, labels)
     records = [
         extract(source, args.threshold, review_all_topics=args.topic_review == "all")
         for source in sources
@@ -75,15 +78,10 @@ def _build(args: argparse.Namespace) -> int:
             issue_date = date.fromisoformat(issue)
             if (start is not None and issue_date < start) or (end is not None and issue_date > end):
                 raise ValueError(f"Letter issue date {issue} is outside the source manifest window.")
-    if args.llm_model:
-        from .llm import suggest_topics
-
-        for record, source in zip(records, sources, strict=True):
-            suggest_topics(record, source, args.llm_model)
     records.sort(key=lambda item: (
         item["fields"]["letter_date"]["value"] or "", item["id"]
     ), reverse=True)
-    metrics = evaluate(records, read_jsonl(args.gold), sources=sources) if args.gold else None
+    metrics = evaluate(records, labels, sources=sources) if labels is not None else None
 
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".docai-", dir=destination.parent) as work:
@@ -92,37 +90,32 @@ def _build(args: argparse.Namespace) -> int:
         review_count = export_records(records, staging)
         published_manifest = {
             **{key: value for key, value in manifest.items()
-               if key not in {"analyst_review", "topic_backend_failures"}},
+               if key not in {"analyst_review", "backend", "topic_backend_failures"}},
             "extracted_documents": len(records),
             "review_threshold": args.threshold,
             "topic_review": args.topic_review,
             "review_fields": review_count,
-            "backend": "local_ollama_review" if args.llm_model else "cpu_rules",
         }
         if population is not None:
             (staging / FRAME).write_bytes(population.payload)
             published_manifest["population_file"] = FRAME
         if review_summary is not None:
             published_manifest["analyst_review"] = review_summary
-        if args.llm_model:
-            published_manifest["topic_backend_failures"] = sum("topic_backend_error" in row for row in records)
         if metrics is not None:
             metrics["review_threshold"] = args.threshold
             metrics["topic_review"] = args.topic_review
             write_json(staging / "metrics.json", metrics)
         write_json(staging / "source-manifest.json", published_manifest)
         render_dashboard(records, published_manifest, staging, report_month=args.report_month)
-        render_report(records, published_manifest, staging / "trend-report.pdf",
+        render_report(records, published_manifest, staging / "sample-overview.pdf",
                       report_month=args.report_month)
         (staging / ".nojekyll").touch()
         active = publish_bundle(staging, destination, static=static_output)
 
     print(f"Extracted {len(records)} letters, routed {review_count} fields to review.")
-    print(f"Generated dashboard, CSV, JSONL, schema, review queue, and PDF in {destination}.")
-    if not static_output:
+    print(f"Open {destination / 'index.html'} in your browser.")
+    if args.details and not static_output:
         print(f"Pinned bundle directory: {os.path.relpath(active)}")
-    if metrics is not None:
-        print(format_metrics(metrics))
     return 0
 
 
@@ -158,7 +151,7 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="docai", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     for name, summary in (
-        ("demo", "Rebuild the complete frozen-data demo and evaluation"),
+        ("demo", "Rebuild the bundled sample"),
         ("build", "Build artifacts from a specified source snapshot"),
     ):
         action = commands.add_parser(name, help=summary)
@@ -166,18 +159,17 @@ def _parser() -> argparse.ArgumentParser:
         action.add_argument("--manifest", type=Path, default=MANIFEST, help="Source manifest JSON")
         action.add_argument("--output", type=Path, help="Artifact directory (default: build)")
         action.add_argument("--static", action="store_true", help="Publish an ordinary standalone static directory")
+        action.add_argument("--details", action="store_true", help="Show the pinned directory for review files")
         action.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD,
                             help="Confidence cutoff for threshold-based review (default: %(default)s)")
         action.add_argument("--topic-review", choices=("all", "threshold"), default="all",
                             help="Review all theme fields or apply the confidence cutoff (default: %(default)s)")
-        action.add_argument("--report-month", metavar="YYYY-MM", help="Focus month for the trend PDF")
-        action.add_argument("--gold", type=Path, default=GOLD if name == "demo" else None,
-                            help="Source-checked evaluation JSONL")
+        action.add_argument("--report-month", metavar="YYYY-MM", help="Focus month for the sample overview PDF")
+        action.add_argument("--gold", type=Path, help="Write metrics.json using this evaluation JSONL")
         if name == "build":
-            action.add_argument("--llm-model", help="Explicit local Ollama model for review suggestions")
             action.add_argument("--review-audit", type=Path, help="Build a private dashboard from a review audit")
         else:
-            action.set_defaults(llm_model=None, review_audit=None)
+            action.set_defaults(review_audit=None)
         action.set_defaults(handler=_build)
 
     score = commands.add_parser("evaluate", help="Score predictions against source-checked annotations")

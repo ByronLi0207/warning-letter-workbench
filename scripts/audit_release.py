@@ -237,7 +237,7 @@ def reachable_blobs():
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--tracked", action="store_true", help="Scan Git index paths and commit messages")
+    parser.add_argument("--tracked", action="store_true", help="Scan tracked working-tree files and commit messages")
     parser.add_argument("--tree", type=Path, action="append", default=[], help="Scan an artifact tree")
     parser.add_argument("--history", action="store_true",
                         help="Audit reachable blobs, paths and commit identities in a full checkout")
@@ -277,7 +277,13 @@ def main(argv=None):
             names = subprocess.check_output(
                 ["git", "ls-files", "-z"], stderr=subprocess.DEVNULL,
             ).decode("utf-8").split("\0")
-            paths.update((Path(name), name) for name in names if name)
+            for name in filter(None, names):
+                path = Path(name)
+                try:
+                    path.lstat()
+                except FileNotFoundError:
+                    continue
+                paths[path] = name
         for root in args.tree:
             if not root.is_dir():
                 raise AuditError("Artifact tree does not exist.")

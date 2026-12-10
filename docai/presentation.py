@@ -1,4 +1,4 @@
-"""Render the offline dashboard and descriptive warning-letter trend report."""
+"""Render the offline dashboard and warning-letter sample overview."""
 
 from calendar import monthrange
 from collections import Counter
@@ -22,7 +22,7 @@ from reportlab.platypus import (
     TableStyle,
 )
 
-from .export import review_queue_csv_lines, review_queue_rows
+from .export import filtered_letters_csv_lines, review_queue_csv_lines, review_queue_rows
 
 FDA_ARCHIVE = (
     "https://www.fda.gov/inspections-compliance-enforcement-and-criminal-"
@@ -196,10 +196,15 @@ def render_dashboard(
         (out_dir / name).write_bytes(assets.joinpath(name).read_bytes())
     queue_rows = review_queue_rows(records)
     csv_lines = review_queue_csv_lines(queue_rows)
+    letter_lines = filtered_letters_csv_lines(records)
     payload = json.dumps(
         {
             "records": records,
             "summary": summarize_period(records, manifest, report_month=report_month),
+            "letters_csv": {
+                "header": next(letter_lines),
+                "rows": [(record["id"], line) for record, line in zip(records, letter_lines, strict=True)],
+            },
             "review_queue": {
                 "header": next(csv_lines),
                 "rows": [(row[0], row[3], line) for row, line in zip(queue_rows, csv_lines, strict=True)],
@@ -264,14 +269,12 @@ class MonthChart(Flowable):
 
 def _paragraph(text, name="Body"):
     settings = {
-        "Kicker": ("Helvetica-Bold", 9, 12, TEAL, 5),
-        "Title": ("Helvetica-Bold", 30, 33, INK, 6),
+        "Title": ("Helvetica-Bold", 24, 29, INK, 6),
         "Lead": ("Helvetica", 11, 15, MUTED, 12),
         "Heading": ("Helvetica-Bold", 15, 19, INK, 7),
         "Subheading": ("Helvetica-Bold", 11, 14, INK, 5),
         "Body": ("Helvetica", 10, 14, INK, 7),
         "Note": ("Helvetica", 9, 13, MUTED, 5),
-        "Metric": ("Helvetica-Bold", 20, 24, TEAL, 3),
         "TableLabel": ("Helvetica", 9, 12, INK, 0),
         "TableNumber": ("Helvetica-Bold", 9, 12, INK, 0),
     }
@@ -288,30 +291,6 @@ def _paragraph(text, name="Body"):
             alignment=TA_RIGHT if name == "TableNumber" else 0,
         ),
     )
-
-
-def _metrics(summary):
-    labels = (
-        ("Letters in snapshot", summary["letters"]),
-        ("With extracted 21 CFR citations", summary["cited_letters"]),
-        ("With fields flagged", summary["flagged_letters"]),
-    )
-    table = Table(
-        [
-            [_paragraph(f"{value:,}", "Metric") for _, value in labels],
-            [_paragraph(label, "Note") for label, _ in labels],
-        ],
-        colWidths=[REPORT_WIDTH / 3] * 3,
-    )
-    table.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, -1), PAPER),
-        ("TOPPADDING", (0, 0), (-1, 0), 10),
-        ("BOTTOMPADDING", (0, 0), (-1, 0), 0),
-        ("TOPPADDING", (0, 1), (-1, 1), 0),
-        ("BOTTOMPADDING", (0, 1), (-1, 1), 8),
-        ("LEFTPADDING", (0, 0), (-1, -1), 14),
-    ]))
-    return table
 
 
 def _counts_table(rows, widths):
@@ -404,16 +383,17 @@ def _folio(canvas, document):
     canvas.line(50, 44, letter[0] - 50, 44)
     canvas.setFont("Helvetica", 8)
     canvas.setFillColor(MUTED)
-    canvas.drawString(50, 29, "WARNING LETTER WORKBENCH  /  FDA archive analysis")
+    canvas.drawString(50, 29, "Warning Letter Workbench")
     canvas.drawRightString(letter[0] - 50, 29, f"Page {document.page}")
 
 
 def render_report(
     records: list[dict], manifest: dict, out_path: Path, *, report_month: str | None = None
 ) -> None:
-    """Write the snapshot report, optionally focused on a named month."""
+    """Write the sample overview, optionally focused on a named month."""
     summary = summarize_period(records, manifest, report_month=report_month)
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    title = "FDA warning letter sample overview"
     document = SimpleDocTemplate(
         str(out_path),
         pagesize=letter,
@@ -421,15 +401,20 @@ def render_report(
         rightMargin=44,
         topMargin=43,
         bottomMargin=56,
-        title="Trend report | Warning Letter Workbench",
-        author="ByronLi0207",
+        title=title,
+        author="Warning Letter Workbench",
         invariant=True,
     )
 
     start, end = summary["start_date"], summary["end_date"]
-    date_line = f"Observation window {start} to {end}, by letter issue date." if start and end else "No dated observation window."
+    date_line = f"Issue dates from {start} to {end}." if start and end else "No issue date window."
     if summary["population_size"] is not None:
-        date_line += f" Eligible FDA index entries totaled {summary['population_size']:,}."
+        coverage_line = (
+            f"The sample covers {summary['letters']:,} of {summary['population_size']:,} "
+            "FDA archive entries in this period."
+        )
+    else:
+        coverage_line = f"The sample contains {_count(summary['letters'], 'letter')}."
     if summary["failed_sources"]:
         date_line += f" Collection failed for {_count(summary['failed_sources'], 'selected source')}."
     if summary["pending_sources"]:
@@ -459,11 +444,10 @@ def render_report(
     )
 
     story = [
-        _paragraph("REGULATORY INTELLIGENCE", "Kicker"),
-        _paragraph("FDA warning letter trends", "Title"),
-        _paragraph(date_line, "Lead"),
-        _metrics(summary),
-        Spacer(1, 20),
+        _paragraph(title, "Title"),
+        _paragraph(coverage_line, "Lead"),
+        _paragraph(date_line),
+        Spacer(1, 8),
         _paragraph("Sampled letters by issue month", "Heading"),
         MonthChart(summary["months"], selected),
         _paragraph(
@@ -474,19 +458,18 @@ def render_report(
         _paragraph(f"Monthly focus &nbsp; {month_title}", "Subheading"),
         _paragraph(focus),
         Spacer(1, 10),
-        _paragraph("Recorded letters by calendar month", "Heading"),
+        _paragraph("Sample counts by calendar month", "Heading"),
         _month_table(summary),
         Spacer(1, 6),
-        _paragraph("* Partial calendar year. A dash marks a month outside the window. Zero means the snapshot contains no letters with that issue month.", "Note"),
+        _paragraph("* Partial calendar year. A dash marks a month outside the window. Zero means the sample contains no letters with that issue month.", "Note"),
         _paragraph(f"The most frequent extracted categories were {category_ranking}." if category_ranking else "No categories were extracted."),
         _paragraph(
-            "Counts describe the collected FDA archive snapshot. Publication delays, collection scope and "
-            "extraction errors may change them. They cannot estimate the prevalence of noncompliance.",
+            "Use these counts to describe the collected sample. Publication delays, collection scope and "
+            "extraction errors can affect which letters and fields appear here.",
             "Note",
         ),
         PageBreak(),
-        _paragraph("CITATIONS AND REVIEW", "Kicker"),
-        _paragraph("What the letters cite", "Title"),
+        _paragraph("Citations and review", "Title"),
         _paragraph(
             "Each distinct section or part is counted once per letter. Shares use all letters in the "
             "relevant group, including letters with no extracted citation. The supplement group uses "
@@ -512,7 +495,10 @@ def render_report(
             f"{summary['letters']:,} violation theme fields."
         )
     elif summary["topic_review"] == "all":
-        review_note += " All violation theme fields require review."
+        review_note += (
+            " All violation theme fields require review."
+            " Phrase rules can miss themes or assign them incorrectly."
+        )
     if summary["review_threshold"] is not None:
         review_note += f" The confidence cutoff for threshold-based routing was {summary['review_threshold']:.2%}."
     story.extend([

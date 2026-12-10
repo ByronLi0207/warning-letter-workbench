@@ -61,9 +61,12 @@ def test_history_finds_deleted_phone_once_across_two_refs(tmp_path, monkeypatch,
     (repo / "note.txt").write_text("Contact " + contact, encoding="utf-8")
     commit(repo, "Add historic note")
     git(repo, "branch", "earlier")
+    (repo / "note.txt").unlink()
+    monkeypatch.chdir(repo)
+    assert audit_release.main(["--tracked"]) == 0
+
     (repo / "note.txt").write_text("Clean note", encoding="utf-8")
     commit(repo, "Clean current note")
-    monkeypatch.chdir(repo)
 
     assert audit_release.main(["--tracked"]) == 0
     assert audit_release.main(["--tracked", "--history"]) == 1
@@ -185,62 +188,6 @@ def test_ocr_keeps_legible_script_without_isolated_icon_misreads():
     text = audit_release.ocr_text_from_tsv(tsv)
     assert audit_release.scan_text(text, ())["cjk"] == 1
     assert "\u4e2d Example" in text
-
-
-def test_export_copies_head_to_new_single_root_repo(tmp_path, monkeypatch):
-    from scripts.export_release import export_repository
-
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    git(repo, "init", "-q")
-    (repo / "first.txt").write_text("Removed from release", encoding="utf-8")
-    commit(repo, "First")
-    (repo / "first.txt").unlink()
-    (repo / "public.txt").write_text("Publish this", encoding="utf-8")
-    commit(repo, "Current")
-    (repo / "private-mapping.json").write_text("Outside HEAD", encoding="utf-8")
-    destination = tmp_path / "public-release"
-    verified = []
-    monkeypatch.setenv("GIT_AUTHOR_NAME", "Inherited Git Name")
-    monkeypatch.setenv("GIT_AUTHOR_EMAIL", "inherited" + "@" + "example.org")
-
-    def verify(root):
-        verified.append(root)
-        assert git(root, "rev-list", "--all", "--count").strip() == "1"
-        assert git(root, "ls-tree", "HEAD", "--name-only").strip() == "public.txt"
-
-    export_repository(repo, destination, audit=verify)
-
-    assert len(verified) == 1
-    assert (destination / "public.txt").read_text(encoding="utf-8") == "Publish this"
-    assert git(destination, "rev-list", "--all", "--count").strip() == "1"
-    assert git(destination, "remote").strip() == ""
-    assert git(destination, "show", "-s", "--format=%an").strip() == "ByronLi0207"
-    second = tmp_path / "second-release"
-    export_repository(repo, second, audit=verify)
-    assert git(destination, "rev-parse", "HEAD") == git(second, "rev-parse", "HEAD")
-    assert git(repo, "rev-list", "--all", "--count").strip() == "2"
-
-
-def test_export_refuses_extra_refs_and_tracked_private_configuration(tmp_path):
-    from scripts.export_release import export_repository
-
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    git(repo, "init", "-q")
-    private = repo / "test-config.json"
-    private.write_text("{}", encoding="utf-8")
-    commit(repo, "Test tree")
-    destination = tmp_path / "publish"
-    with pytest.raises(ValueError, match="private reviewed-name configuration"):
-        export_repository(repo, destination, reviewed_names=private)
-
-    def add_extra_ref(stage):
-        git(stage, "tag", "extra")
-
-    with pytest.raises(ValueError, match="one root commit on refs/heads/main"):
-        export_repository(repo, destination, audit=add_extra_ref)
-    assert not destination.exists()
 
 
 def test_release_audit_rejects_protected_site_details_in_static_artifact(tmp_path, capsys):

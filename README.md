@@ -1,10 +1,10 @@
 # warning-letter-workbench
 
-Turns public FDA warning letters into a searchable table. For each letter it extracts the company, issue date, issuing office, product category, the 21 CFR sections cited and the violation themes. It keeps the passage each value came from and puts doubtful fields in a review queue.
+Use this table to find FDA warning letter examples for quality and regulatory work, such as internal audit training. Filter by company, issue date, product category or 21 CFR section, then open a letter to see the passages behind its citations and violation themes.
 
 ![The letter table with filters for company, CFR citation, product category and issue date](media/workbench.png)
 
-The repository includes a build of 119 sampled letters from a December 2023 through November 2026 archive window. Download the repository and open `docs/index.html` in a browser. The page works offline.
+The sample covers 119 of 1,875 FDA archive entries with issue dates from December 2023 through November 2026. Download the repository and open your local `docs/index.html` in a browser. The page works offline.
 
 ## What is in the build
 
@@ -14,11 +14,11 @@ The repository includes a build of 119 sampled letters from a December 2023 thro
 | `letters.csv` | One row per letter, for a spreadsheet or database. |
 | `letters.jsonl` | Every field with its evidence passages, confidence and review flag. The format is in `letter.schema.json`. |
 | `review-queue.csv` | One row per flagged field, lowest confidence first. |
-| `trend-report.pdf` | Monthly counts and the most cited sections. |
+| `sample-overview.pdf` | Sample coverage, monthly counts and the most cited sections. |
 
-Clicking a company shows where each value came from. In a local copy, [Inspect citation evidence](docs/index.html#record=0b326c0c6e679768&field=cfr) opens a flagged citation field.
+Use Download filtered letters CSV to share the matching rows, including 21 CFR citations and any available FDA links. Download full sample CSV saves all sampled letters.
 
-![The evidence panel for one letter, showing a flagged 21 CFR field and the passage behind it](media/workbench-evidence.png)
+To open an example citation in your local page, append `#record=0b326c0c6e679768&field=cfr` to the browser address for `docs/index.html`.
 
 ## Rebuild the sample
 
@@ -30,14 +30,14 @@ cd warning-letter-workbench
 uv run docai demo
 ```
 
-The build starts with these two lines. It then prints the fixed bundle path and evaluation results.
+The demo prints:
 
 ```text
 Extracted 119 letters, routed 147 fields to review.
-Generated dashboard, CSV, JSONL, schema, review queue, and PDF in build.
+Open build/index.html in your browser.
 ```
 
-Then open `build/index.html`.
+Add `--details` to `demo` or `build` to see the fixed directory for matching review files. Both commands exit with status 2 for unsupported options.
 
 ## Collect other letters
 
@@ -88,12 +88,18 @@ Measured on 64 letters with reference labels. The labels were produced with AI a
 | 21 CFR citations | 100.0% | 99.6% |
 | Violation themes | 88.0% | 70.0% |
 
-The first row is copied from FDA's own metadata. Violation themes come from phrase rules and miss a lot, so every theme field goes to the review queue by default. The method and the per-theme numbers are in [eval/README.md](eval/README.md).
+The first row measures values copied from FDA metadata. The theme scores count individual labels. The complete theme set matched on 11 of 64 letters (17.2%). Every theme field goes to the review queue by default. [Evaluation method](eval/README.md)
+
+Run evaluation after the demo:
+
+```sh
+uv run docai evaluate --source data/fda_letters.jsonl
+```
 
 ## Limits
 
-- The sample is 119 of 1,875 letters in the archive for that period. Counts describe the sample, not the archive.
-- A warning letter records what FDA alleged on the day it was issued. Responses and closeouts are on the FDA site, not here.
+- Search covers the bundled sample. For a company absent from the sample or for published responses and closeouts, check the [FDA Warning Letters archive](https://www.fda.gov/inspections-compliance-enforcement-and-criminal-investigations/compliance-actions-and-activities/warning-letters).
+- A warning letter records what FDA alleged on the day it was issued. Use the current FDA record to check for later changes.
 - Extraction is rule based. Scanned attachments, unusual citation formats and letters covering several product types need a person to check them.
 - Names of individuals are redacted. Five letters are shown under an alias with no FDA link.
 
@@ -106,6 +112,6 @@ uv sync --locked
 bash scripts/ci.sh
 ```
 
-The code is under the MIT license. The FDA data has its own notice in [data/README.md](data/README.md).
+The code is under the MIT license. The U.S. Food and Drug Administration supplies the source letters. FDA website text is generally U.S. public domain unless marked otherwise. [Data and attribution notice](data/README.md) · [FDA website policy](https://www.fda.gov/about-fda/about-website/website-policies)
 
 Developed with AI coding assistants under the author's direction.

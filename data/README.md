@@ -26,7 +26,7 @@ The retained metadata and excerpts can support reidentification from other copie
 
 Keep the reviewed-name JSON beside the source cache, outside the release tree, with owner-only permissions. It holds a random 32-byte `key` and a nonempty list of `fingerprints`, both encoded as 64-character hex values. A fingerprint is HMAC-SHA-256 of the raw SHA-256 digest of the normalized spelling, under the private key. Normalize spellings by case-folding each of two to six letter tokens and joining them with one space before UTF-8 encoding. Keep the key and matching data in the collection workspace. Each refreshed release needs a source-level privacy check.
 
-The pre-redaction local history retains personal details. Distribute the reviewed tree from the clean release root described in the runbook. The private cache and canonical mapping stay with the collection workspace. [Release procedure](../deliverables/runbook.md)
+The pre-redaction collection history retains personal details. Audit the full publication checkout before release. The private cache and canonical mapping stay with the collection workspace. [Release procedure](../notes/runbook.md#prepare-a-public-release)
 
 ## Reuse and attribution
 

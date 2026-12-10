@@ -1,6 +1,7 @@
 import csv
 import hashlib
 import json
+from pathlib import Path
 
 import pytest
 
@@ -50,6 +51,7 @@ def test_baseline_build_drops_optional_status_from_reused_manifest(tmp_path):
     manifest = tmp_path / "manifest.json"
     manifest.write_text(json.dumps({
         "documents": 1, "analyst_review": {"accepted": 1}, "topic_backend_failures": 2,
+        "backend": "retired",
     }))
     output = tmp_path / "output"
     assert main(["build", "--input", str(source), "--manifest", str(manifest),
@@ -57,9 +59,25 @@ def test_baseline_build_drops_optional_status_from_reused_manifest(tmp_path):
     current = json.loads((output / "source-manifest.json").read_text())
     assert "analyst_review" not in current
     assert "topic_backend_failures" not in current
+    assert "backend" not in current
 
 
-def test_build_emits_portable_bundle_and_safe_csv(tmp_path):
+def test_demo_points_to_the_page_without_scoring(tmp_path, monkeypatch, capsys):
+    root = Path(__file__).resolve().parents[1]
+    monkeypatch.chdir(tmp_path)
+    assert main([
+        "demo", "--input", str(root / "data/fda_letters.jsonl"),
+        "--manifest", str(root / "data/source_manifest.json"),
+    ]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "Extracted 119 letters, routed 147 fields to review.",
+        "Open build/index.html in your browser.",
+    ]
+    assert (tmp_path / "build/index.html").is_file()
+    assert not (tmp_path / "build/metrics.json").exists()
+
+
+def test_build_emits_portable_bundle_and_safe_csv(tmp_path, capsys):
     source = tmp_path / "source.jsonl"
     manifest = tmp_path / "manifest.json"
     output = tmp_path / "bundle"
@@ -75,18 +93,22 @@ def test_build_emits_portable_bundle_and_safe_csv(tmp_path):
     manifest.write_text(json.dumps({"start_date": "2025-01-01", "end_date": "2025-02-28", "documents": 1}))
     assert main([
         "build", "--input", str(source), "--manifest", str(manifest),
-        "--output", str(output), "--threshold", "0.99",
+        "--output", str(output), "--threshold", "0.99", "--details",
     ]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[1] == f"Open {output / 'index.html'} in your browser."
+    assert lines[2].startswith("Pinned bundle directory: ")
+    assert (Path(lines[2].removeprefix("Pinned bundle directory: ")) / "index.html").is_file()
     expected = {
         ".nojekyll", "data.js", "index.html", "letter.schema.json", "letters.csv", "letters.jsonl",
-        "review-queue.csv", "source-manifest.json", "trend-report.pdf",
+        "review-queue.csv", "source-manifest.json", "sample-overview.pdf",
     }
     assert expected <= {path.name for path in output.iterdir()}
     with (output / "letters.csv").open(newline="") as handle:
         assert next(csv.DictReader(handle))["company"] == "'=Company name"
     with (output / "review-queue.csv").open(newline="") as handle:
         assert {row["field"] for row in csv.DictReader(handle)} == {"category", "cfr", "topics"}
-    assert (output / "trend-report.pdf").read_bytes().startswith(b"%PDF")
+    assert (output / "sample-overview.pdf").read_bytes().startswith(b"%PDF")
 
 
 def test_build_rejects_manifest_count_mismatch(tmp_path, capsys):

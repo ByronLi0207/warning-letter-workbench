@@ -96,17 +96,6 @@ def letter_schema() -> dict:
         analyst["properties"].update({key: dict(text, maxLength=limit)
                                       for key, limit in REVIEW_NOTE_LIMITS.items()})
         field["properties"]["analyst_review"] = analyst
-    schema["properties"]["topic_suggestions"] = _array(_object({
-        "label": {"enum": list(TOPICS)},
-        "paragraph": {"type": "integer", "minimum": 1},
-        "evidence": text,
-        "provider": {"const": "ollama"},
-        "model": text,
-    }))
-    schema["properties"]["topic_backend_error"] = _object({
-        "provider": {"const": "ollama"}, "model": text,
-        "reason": {"const": "request_or_response_error"},
-    })
     return schema
 
 
@@ -166,6 +155,22 @@ def _csv_lines(rows):
         yield buffer.getvalue().removesuffix("\r\n") + "\n"
         buffer.seek(0)
         buffer.truncate()
+
+
+def filtered_letters_csv_lines(records: list[dict]):
+    """Serialize handoff columns without fingerprints or protected source links."""
+    columns = ("company", "letter_date", "category", "cfr", "source_url", "office", "subject", "topics")
+    rows = (
+        [
+            *(record["fields"][key]["value"] for key in ("company", "letter_date", "category", "cfr")),
+            record["source_url"] if record["source_url"].startswith("https://www.fda.gov/") else "",
+            record["fields"]["office"]["value"],
+            record.get("subject", ""),
+            record["fields"]["topics"]["value"],
+        ]
+        for record in records
+    )
+    return _csv_lines(chain((columns,), rows))
 
 
 def review_queue_rows(records: list[dict]) -> list[list]:

@@ -305,6 +305,5 @@
   "extracted_documents": 119,
   "review_threshold": 0.78,
   "topic_review": "all",
-  "review_fields": 147,
-  "backend": "cpu_rules"
+  "review_fields": 147
 }

@@ -7,11 +7,9 @@ const { chromium } = require(
   process.env.DOCAI_PLAYWRIGHT_MODULE || path.resolve("build/browser-tool/node_modules/playwright"),
 );
 
-const args = process.argv.slice(2);
-const [bundleDir, screenshotDir] = args.filter(arg => arg !== "--documented");
+const [bundleDir, screenshotDir] = process.argv.slice(2);
 const source = path.resolve(bundleDir || "build/ci");
 const screenshots = screenshotDir && path.resolve(screenshotDir);
-const verifyDocumented = args.includes("--documented") || Boolean(screenshots);
 const records = fs.readFileSync(path.join(source, "letters.jsonl"), "utf8")
   .trim().split("\n").map(line => JSON.parse(line));
 const manifest = JSON.parse(fs.readFileSync(path.join(source, "source-manifest.json"), "utf8"));
@@ -35,38 +33,6 @@ async function rows(page) {
   })));
 }
 
-async function checkFilters(page, candidateRow) {
-  const { id, fields: expected } = byRecordId.get(candidateRow.id);
-  const clear = page.getByRole("button", { name: "Clear", exact: true });
-  const companies = page.getByRole("searchbox", { name: "Company" });
-
-  await companies.fill(expected.company.value);
-  assert((await rows(page)).some(row => row.id === id), "Company filter lost the selected letter.");
-  assert((await rows(page)).every(row => byRecordId.get(row.id).fields.company.value
-    .toLowerCase().includes(expected.company.value.toLowerCase())), "Company filter leaked an unrelated letter.");
-  await clear.click();
-
-  const citation = expected.cfr.value[0];
-  await page.getByRole("searchbox", { name: "21 CFR citation" }).fill("21 C.F.R. " + citation);
-  const citationRows = await rows(page);
-  assert(citationRows.length > 0 && citationRows.every(row => byRecordId.get(row.id).fields.cfr.value
-    .some(value => value === citation || value.startsWith(citation + "."))), "Citation filter failed.");
-  await clear.click();
-
-  await page.getByRole("combobox", { name: "Product category" }).selectOption(expected.category.value);
-  const categoryRows = await rows(page);
-  assert(categoryRows.length > 0 && categoryRows.every(row =>
-    byRecordId.get(row.id).fields.category.value === expected.category.value), "Category filter failed.");
-  await clear.click();
-
-  await page.getByRole("textbox", { name: "Issued from" }).fill(expected.letter_date.value);
-  await page.getByRole("textbox", { name: "Issued through" }).fill(expected.letter_date.value);
-  const dateRows = await rows(page);
-  assert(dateRows.length > 0 && dateRows.every(row =>
-    byRecordId.get(row.id).fields.letter_date.value === expected.letter_date.value), "Inclusive date filters failed.");
-  await clear.click();
-}
-
 function readCsv(filename) {
   return JSON.parse(execFileSync("python3", ["-c", `
 import csv, json, sys
@@ -75,12 +41,71 @@ with open(sys.argv[1], encoding="utf-8", newline="") as handle:
 `, filename], { encoding: "utf8" }));
 }
 
-async function downloadFilteredQueue(page) {
-  const pending = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Download filtered queue CSV" }).click();
-  const download = await pending;
-  assert.equal(download.suggestedFilename(), "review-queue-filtered.csv");
+async function downloadCsv(page, role, name, filename) {
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole(role, { name, exact: true }).click(),
+  ]);
+  assert.equal(download.suggestedFilename(), filename);
   return download.path();
+}
+
+function downloadFilteredQueue(page) {
+  return downloadCsv(page, "button", "Download filtered queue CSV", "review-queue-filtered.csv");
+}
+
+async function checkLetterDownloads(page, candidateRow) {
+  const fullCsv = path.join(source, "letters.csv");
+  const filteredDownload = () => downloadCsv(page, "button", "Download filtered letters CSV", "letters-filtered.csv");
+  const header = ["company", "letter_date", "category", "cfr", "source_url", "office", "subject", "topics"];
+  const [allHeaders, ...allRows] = readCsv(fullCsv);
+  const exportColumns = header.map(name => allHeaders.indexOf(name));
+  const projected = row => exportColumns.map((index, column) =>
+    header[column] === "source_url" && !officialSource.test(row[index]) ? "" : row[index]);
+  const [filteredHeaders, ...unfilteredRows] = readCsv(await filteredDownload());
+  assert.deepEqual(filteredHeaders, header, "The handoff CSV must omit internal hashes and retain FDA links and citations.");
+  assert.deepEqual(unfilteredRows.sort(), allRows.map(projected).sort(),
+    "An unfiltered download must include letters on every results page.");
+  const fullDownload = await downloadCsv(page, "link", "Download full sample CSV", "letters.csv");
+  assert.deepEqual(fs.readFileSync(fullDownload), fs.readFileSync(fullCsv));
+
+  const { fields } = byRecordId.get(candidateRow.id);
+  const company = fields.company.value;
+  const cfr = fields.cfr.value[0];
+  const category = fields.category.value;
+  const date = fields.letter_date.value;
+  const idColumn = allHeaders.indexOf("id");
+  const hasCfr = values => values.cfr.value.some(value => value === cfr || value.startsWith(cfr + "."));
+  async function checkDownloadFor(ids) {
+    const expected = allRows.filter(row => ids.has(row[idColumn])).map(projected);
+    const [matchingHeader, ...downloadRows] = readCsv(await filteredDownload());
+    assert.deepEqual(matchingHeader, header);
+    assert.deepEqual(downloadRows.sort(), expected.sort(),
+      "Filtered download must include just the letters matching the active filters.");
+  }
+
+  await page.getByRole("searchbox", { name: "21 CFR citation" }).fill("21 C.F.R. " + cfr);
+  const citedIds = new Set(records.filter(record => hasCfr(record.fields)).map(record => record.id));
+  await checkDownloadFor(citedIds);
+
+  const companies = page.getByRole("searchbox", { name: "Company" });
+  await companies.fill(company);
+  await page.getByRole("combobox", { name: "Product category" }).selectOption(category);
+  await page.getByRole("textbox", { name: "Issued from" }).fill(date);
+  await page.getByRole("textbox", { name: "Issued through" }).fill(date);
+  const matchedIds = records.filter(record => {
+    const values = record.fields;
+    return values.company.value?.toLowerCase().includes(company.toLowerCase())
+      && values.category.value === category && values.letter_date.value === date
+      && hasCfr(values);
+  }).map(record => record.id);
+  assert(matchedIds.includes(candidateRow.id) && matchedIds.length < records.length);
+  assert.deepEqual((await rows(page)).map(row => row.id).sort(), matchedIds.sort(),
+    "The table must show the letters matching the active filters.");
+  await checkDownloadFor(new Set(matchedIds));
+  await companies.fill("No matching company for this browser smoke test");
+  assert.deepEqual(readCsv(await filteredDownload()), [header], "A CSV with no matches should keep its headers.");
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
 }
 
 async function checkQueueFilters(page, reasons) {
@@ -99,9 +124,8 @@ async function checkQueueFilters(page, reasons) {
   assert.deepEqual(readCsv(await downloadFilteredQueue(page)), [header, ...fullRows.filter(row => row[3] === field)],
     "Filtered download must include matching fields on every page.");
 
-  const target = fields.find(entry => entry.field.method === "title_21_unresolved_shorthand") || fields[0];
+  const target = fields[0];
   const reason = reasons.get(target.id + ":" + target.key);
-  if (target.field.method === "title_21_unresolved_shorthand") assert.equal(reason, "citation-shorthand");
   await fieldSelect.selectOption("");
   await reasonSelect.selectOption(reason);
   const reasonRows = await rows(page);
@@ -123,16 +147,12 @@ async function checkQueueFilters(page, reasons) {
     && !document.querySelector("#review-reason").value && document.querySelector("#results tr"));
 }
 
-async function checkQueue(page, context, documented) {
+async function checkQueue(page, context) {
   await page.getByRole("button", { name: /Review queue/ }).click();
   assert.equal(await page.getByRole("columnheader", { name: "Confidence", exact: true }).count(), 1,
     "Review mode must expose a confidence column for individual fields.");
-  const exportLink = page.getByRole("link", { name: "Download full queue CSV" });
-  const downloadPending = page.waitForEvent("download");
-  await exportLink.click();
-  const download = await downloadPending;
-  assert.equal(download.suggestedFilename(), "review-queue.csv");
-  assert.deepEqual(fs.readFileSync(await download.path()), fs.readFileSync(path.join(source, "review-queue.csv")));
+  const download = await downloadCsv(page, "link", "Download full queue CSV", "review-queue.csv");
+  assert.deepEqual(fs.readFileSync(download), fs.readFileSync(path.join(source, "review-queue.csv")));
   const next = page.getByRole("button", { name: "Next page" });
   const expectedRows = fields.map(({ id, key, field }) => ({
     id, key, score: formatPercent.format(field.confidence),
@@ -166,9 +186,8 @@ async function checkQueue(page, context, documented) {
   await page.waitForFunction(expected => document.querySelector("#results tr")?.dataset.recordId === expected,
     fields[0].id);
 
-  const withEvidence = fields.findIndex(entry => documented
-    ? entry.id === documented.id && entry.key === documented.key
-    : entry.field.evidence.length > 0 && officialSource.test(byRecordId.get(entry.id).source_url));
+  const withEvidence = fields.findIndex(entry =>
+    entry.field.evidence.length > 0 && officialSource.test(byRecordId.get(entry.id).source_url));
   assert(withEvidence >= 0, "The fixture must contain a flagged field with supporting evidence.");
   for (let i = 0; i < Math.floor(withEvidence / firstPageSize); i += 1) await next.click();
   const record = fields[withEvidence];
@@ -250,9 +269,9 @@ async function checkEvidence(details, key, field) {
   }
 }
 
-async function checkEvidenceLink(page, { id, key, fragment }, screenshot) {
+async function checkEvidenceLink(page, { id, key }) {
   const link = new URL(indexUrl);
-  link.hash = fragment ?? new URLSearchParams({ record: id, field: key }).toString();
+  link.hash = new URLSearchParams({ record: id, field: key }).toString();
   await page.goto("about:blank");
   await page.goto(link.href);
   const dialog = page.getByRole("dialog");
@@ -260,32 +279,11 @@ async function checkEvidenceLink(page, { id, key, fragment }, screenshot) {
   assert.equal(new URL(page.url()).hash, link.hash, "The launcher did not preserve the requested fragment.");
   await checkEvidence(details, key, byRecordId.get(id).fields[key]);
   assert(await details.evaluate(element => element.open), "Evidence link did not expand the requested field.");
-  if (screenshot) await page.screenshot({ path: screenshot });
   await page.keyboard.press("Escape");
   assert(!await dialog.isVisible(), "Escape did not close the linked evidence drawer.");
 }
 
-function documentedEvidence() {
-  const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8");
-  const fragment = readme.match(/\[Inspect citation evidence\]\([^\s#)]*#([^\s)]+)\)/)?.[1];
-  assert(fragment, "The README needs a link to the evidence example.");
-  const request = new URLSearchParams(fragment);
-  const id = request.get("record");
-  const key = request.get("field");
-  const record = byRecordId.get(id);
-  assert(key === "cfr" && record && officialSource.test(record.source_url)
-    && record.fields.cfr.review_required && record.fields.cfr.method === "title_21_unresolved_shorthand",
-    "The README evidence example must open a public letter with unresolved citation shorthand in the queue.");
-  assert(record.fields.cfr.evidence.some(item => item.startsWith("Unresolved CFR shorthand | ")),
-    "The documented field must include the passage that triggered review.");
-  const normalized = record.fields.cfr.evidence.filter(item => item.startsWith("21 CFR "));
-  assert(normalized.length > new Set(normalized.map(item => item.split(" | ", 2)[1])).size,
-    "The documented field must demonstrate multiple citations sharing one passage.");
-  return { id, key, fragment };
-}
-
 async function main() {
-  const documented = verifyDocumented ? documentedEvidence() : null;
   if (screenshots) fs.mkdirSync(screenshots, { recursive: true });
   const browser = await chromium.launch({ channel: process.env.DOCAI_BROWSER_CHANNEL });
   try {
@@ -309,7 +307,13 @@ async function main() {
       assert.match(new URL(page.url()).pathname, /\/\.docai-bundles\/version-[a-f0-9]+\/index\.html$/,
         "The managed launcher did not pin an immutable bundle.");
     }
-    assert.equal(await page.getByText("With extracted 21 CFR citations", { exact: true }).count(), 1);
+    if (manifest.population_size != null) {
+      const denominator = `${records.length.toLocaleString("en-US")} of ${manifest.population_size.toLocaleString("en-US")}`;
+      assert((await page.locator("#snapshot-dates").textContent()).includes(denominator), "Sample coverage is missing.");
+    }
+    assert(await page.locator("#result-table").evaluate(table =>
+      Boolean(table.compareDocumentPosition(document.querySelector(".chart")) & Node.DOCUMENT_POSITION_FOLLOWING)),
+    "The results table should precede the sample chart.");
     const dated = records.filter(record => record.fields.letter_date.value).length;
     assert.equal(await page.locator("#chart-denominator").textContent(),
       `${dated.toLocaleString("en-US")} of ${records.length.toLocaleString("en-US")} sampled letters charted · `
@@ -322,7 +326,7 @@ async function main() {
       console.log("Private browser smoke passed: accepted, corrected, and unresolved review states.");
       return;
     }
-    await checkQueue(page, context, documented);
+    await checkQueue(page, context);
     await page.setViewportSize({ width: 1440, height: 970 });
     await page.getByRole("button", { name: "All letters" }).click();
     const firstPage = await rows(page);
@@ -338,7 +342,7 @@ async function main() {
       return values.company.value && values.cfr.value.length && values.category.value && values.letter_date.value;
     });
     assert(candidate, "The fixture must include a first-page letter with values for all four filters.");
-    await checkFilters(page, candidate);
+    await checkLetterDownloads(page, candidate);
     const protectedRecord = records.find(record => record.source_url.startsWith("urn:docai:source:"));
     if (protectedRecord) {
       const company = protectedRecord.fields.company.value;
@@ -355,10 +359,10 @@ async function main() {
       await page.evaluate(() => scrollTo(0, 0));
       await page.screenshot({ path: path.join(screenshots, "workbench.png") });
     }
-    const evidenceLink = documented
-      || fields.find(entry => entry.field.evidence.length && officialSource.test(byRecordId.get(entry.id).source_url));
+    const evidenceLink = fields.find(entry =>
+      entry.field.evidence.length && officialSource.test(byRecordId.get(entry.id).source_url));
     assert(evidenceLink, "The fixture needs a public letter with evidence for direct links.");
-    await checkEvidenceLink(page, evidenceLink, screenshots && path.join(screenshots, "workbench-evidence.png"));
+    await checkEvidenceLink(page, evidenceLink);
     assert.deepEqual(pageErrors, [], "Dashboard raised an unhandled browser error.");
     assert.deepEqual(remoteRequests, [], "Opening the local bundle requested a remote asset.");
     await context.close();

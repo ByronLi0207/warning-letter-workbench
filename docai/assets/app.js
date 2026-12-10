@@ -43,17 +43,15 @@ function letterCount(count) {
 }
 
 function summarizeArchive(summary) {
+  let coverage = summary.population_size == null
+    ? "This sample contains " + letterCount(summary.letters)
+    : "This sample contains " + number.format(summary.letters) + " of "
+      + number.format(summary.population_size) + " FDA archive entries";
   if (summary.start_date && summary.end_date) {
-    byId("snapshot-dates").textContent = summary.start_date + " to " + summary.end_date + " by issue date";
-    if (summary.population_size !== null && summary.population_size > summary.letters) {
-      byId("snapshot-dates").textContent += " / " + number.format(summary.population_size) + " eligible FDA entries";
-    }
-  } else {
-    byId("snapshot-dates").textContent = "No dated observation window";
+    coverage += " from " + summary.start_date + " to " + summary.end_date + " by issue date";
   }
-  byId("metric-letters").textContent = number.format(summary.letters);
-  byId("metric-cited").textContent = number.format(summary.cited_letters);
-  byId("metric-review").textContent = number.format(summary.flagged_letters);
+  byId("snapshot-dates").textContent = coverage + ".";
+  byId("topic-review-note").hidden = summary.topic_review !== "all";
   byId("chart-denominator").textContent = number.format(summary.dated_letters)
     + " of " + number.format(summary.letters) + " sampled letters charted · "
     + number.format(summary.undated_letters) + " undated";
@@ -143,21 +141,6 @@ function fieldReviewReason(key, field) {
   return "below-cutoff";
 }
 
-function modelSuggestions(suggestions) {
-  const section = node("section", undefined, "topic-proposals");
-  section.append(node("h3", "Local model suggestions"), node("p", "Proposed for analyst review.", "field-meta"));
-  for (const proposal of suggestions) {
-    section.append(
-      node("p", proposal.label + " / Paragraph " + proposal.paragraph, "proposal-label"),
-      node("p", [proposal.provider, proposal.model].filter(Boolean).join(" / "), "field-meta"),
-    );
-    for (const item of [proposal.evidence].flat()) {
-      if (item) section.append(node("blockquote", item, "evidence"));
-    }
-  }
-  return section;
-}
-
 function evidenceBlocks(key, evidence) {
   if (key !== "cfr") return evidence.map(item => node("blockquote", item, "evidence"));
 
@@ -236,12 +219,6 @@ function showRecord(row, selectedField = null) {
     const evidence = field.evidence || [];
     if (evidence.length) element.append(...evidenceBlocks(key, evidence));
     else element.append(node("p", "No supporting passage captured.", "field-meta"));
-    if (key === "topics" && row.record.topic_suggestions?.length) {
-      element.append(modelSuggestions(row.record.topic_suggestions));
-    }
-    if (key === "topics" && row.record.topic_backend_error) {
-      element.append(node("p", "Local model request failed. Showing the rules output.", "field-meta"));
-    }
     return element;
   });
   byId("record-fields").replaceChildren(...details);
@@ -307,7 +284,19 @@ function reviewFieldRow({ row, key, field, reason }) {
   return tr;
 }
 
-function initialize({records, summary, review_queue: reviewCsv}) {
+function downloadCsv(filename, contents) {
+  const url = URL.createObjectURL(new Blob(contents, { type: "text/csv;charset=utf-8" }));
+  const link = node("a");
+  link.href = url;
+  link.download = filename;
+  link.hidden = true;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function initialize({records, summary, letters_csv: lettersCsv, review_queue: reviewCsv}) {
   summarizeArchive(summary);
   if (summary.analyst_review) {
     const { accepted, corrected, escalated } = summary.analyst_review;
@@ -323,8 +312,10 @@ function initialize({records, summary, review_queue: reviewCsv}) {
       + (summary.analyst_review ? "Scores and passages describe the original rules extraction. " : "")
       + "Expand a field for evidence.";
   }
+  const csvById = new Map(lettersCsv.rows);
   const rows = records.map(record => ({
     record,
+    csv: csvById.get(record.id),
     company: record.fields.company.value || "Unknown company",
     category: record.fields.category.value || "Unclassified",
     cfr: record.fields.cfr.value || [],
@@ -359,6 +350,7 @@ function initialize({records, summary, review_queue: reviewCsv}) {
 
   let page = 0;
   let reviewOnly = false;
+  let matchingLetters = [];
   let matchingReview = [];
   const latestFirst = (a, b) => b.date.localeCompare(a.date) || a.company.localeCompare(b.company);
 
@@ -392,7 +384,8 @@ function initialize({records, summary, review_queue: reviewCsv}) {
         && (!reviewField || key === reviewField) && (!reviewReason || reason === reviewReason));
       filtered = matchingReview;
     } else {
-      filtered = rows.filter(matches);
+      matchingLetters = rows.filter(matches);
+      filtered = matchingLetters;
       const sort = byId("sort").value;
       if (sort === "company") {
         filtered.sort((a, b) => a.company.localeCompare(b.company) || latestFirst(a, b));
@@ -422,8 +415,8 @@ function initialize({records, summary, review_queue: reviewCsv}) {
     empty.hidden = size > 0;
     empty.textContent = invalidDates ? "Enter a valid date in YYYY-MM-DD format."
       : invalidRange ? "Choose an end date on or after the start date."
-      : !rows.length ? "This snapshot contains no letters."
-      : reviewOnly && !reviewQueue.length ? "This snapshot contains no flagged fields."
+      : !rows.length ? "This sample contains no letters."
+      : reviewOnly && !reviewQueue.length ? "This sample contains no flagged fields."
       : "No " + noun + "s match these filters.";
 
     byId("pager").hidden = pageCount < 2;
@@ -443,6 +436,7 @@ function initialize({records, summary, review_queue: reviewCsv}) {
     byId("mode-review").setAttribute("aria-pressed", String(reviewOnly));
     byId("queue-filters").hidden = !reviewOnly;
     byId("queue-exports").hidden = !reviewOnly;
+    byId("letter-export-filtered").hidden = reviewOnly;
     byId("sort-label").hidden = reviewOnly;
     byId("review-state-label").hidden = reviewOnly || !summary.analyst_review;
     byId("queue-order").hidden = !reviewOnly;
@@ -466,21 +460,15 @@ function initialize({records, summary, review_queue: reviewCsv}) {
   byId("review-state").addEventListener("change", firstPage);
   byId("mode-all").addEventListener("click", () => changeMode(false));
   byId("mode-review").addEventListener("click", () => changeMode(true));
+  byId("letter-export-filtered").addEventListener("click", () => {
+    downloadCsv("letters-filtered.csv", [lettersCsv.header, ...matchingLetters.map(({ csv }) => csv)]);
+  });
   byId("review-export-filtered").addEventListener("click", () => {
-    const contents = [reviewCsv.header, ...matchingReview.map(({ csv }) => csv)];
-    const url = URL.createObjectURL(new Blob(contents, { type: "text/csv;charset=utf-8" }));
-    const link = node("a");
-    link.href = url;
-    link.download = "review-queue-filtered.csv";
-    link.hidden = true;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadCsv("review-queue-filtered.csv", [reviewCsv.header, ...matchingReview.map(({ csv }) => csv)]);
   });
   byId("prev").addEventListener("click", () => { page -= 1; update(); });
   byId("next").addEventListener("click", () => { page += 1; update(); });
-  update();
+  changeMode(false);
 
   const request = new URLSearchParams(window.location.hash.slice(1));
   const field = request.get("field");
@@ -496,7 +484,7 @@ function initialize({records, summary, review_queue: reviewCsv}) {
 if (archive) {
   initialize(archive);
 } else {
-  byId("snapshot-dates").textContent = "Snapshot unavailable";
+  byId("snapshot-dates").textContent = "Sample unavailable";
   byId("result-status").textContent = "The data file could not be loaded.";
   byId("empty-state").hidden = false;
   byId("empty-state").textContent = "Open the generated index.html alongside its data.js file.";

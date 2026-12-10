@@ -68,7 +68,7 @@ def test_trends_count_the_earliest_iso_year_in_monthly_and_annual_totals(tmp_pat
     assert summary["years"] == [("0001", 1, False)]
     assert summary["supplement_years"] == {"0001": (1, 0)}
 
-    report = tmp_path / "trend-report.pdf"
+    report = tmp_path / "sample-overview.pdf"
     render_report(records, manifest, report)
     assert "Jan 0001" in PdfReader(report).pages[0].extract_text()
 
@@ -159,6 +159,7 @@ def test_partial_collection_counts_failed_and_pending_sources(archive):
 
 def test_report_is_a_reproducible_pdf(archive, tmp_path):
     records, manifest = archive
+    manifest["population_size"] = 1_875
     output_a = tmp_path / "first.pdf"
     output_b = tmp_path / "second.pdf"
     render_report(records, manifest, output_a)
@@ -167,6 +168,10 @@ def test_report_is_a_reproducible_pdf(archive, tmp_path):
     assert first.startswith(b"%PDF-")
     assert first == output_b.read_bytes()
     assert first.count(b"/Type /Page\n") == 2
+    reader = PdfReader(output_a)
+    first_page = " ".join(reader.pages[0].extract_text().split())
+    assert reader.metadata.title == "FDA warning letter sample overview"
+    assert "4 of 1,875 FDA archive entries in this period" in first_page
 
 
 @pytest.mark.parametrize(("topic_review", "decisions", "outstanding"), [
@@ -206,3 +211,4 @@ def test_baseline_pdf_describes_review_all_theme_policy(archive, tmp_path):
     render_report(records, manifest, output)
     text = " ".join(" ".join(page.extract_text().split()) for page in PdfReader(output).pages)
     assert "All violation theme fields require review." in text
+    assert "Phrase rules can miss themes or assign them incorrectly." in text

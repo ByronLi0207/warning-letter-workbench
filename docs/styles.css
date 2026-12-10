@@ -37,15 +37,9 @@ button:disabled { cursor: default; }
 .brand { color: var(--ink); font-weight: 700; text-decoration: none; }
 .exports { display: flex; flex-wrap: wrap; gap: .25rem 1.2rem; font-size: .9rem; }
 
-.overview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 2.5rem; align-items: start; margin-top: 1.5rem; }
 h1 { margin: 0; font-size: 1.75rem; line-height: 1.25; }
-.snapshot-dates { margin: .4rem 0 0; color: var(--muted); }
-.metrics { display: grid; grid-template-columns: max-content max-content; gap: .15rem 1.5rem; margin: 1rem 0 0; }
-.metrics div { display: contents; }
-.metrics dt { color: var(--muted); }
-.metrics dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
 
-.chart { min-width: 0; margin: 0; }
+.chart { max-width: 40rem; margin: 1.5rem 0 0; }
 .chart figcaption { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .2rem 1rem; }
 .chart figcaption strong { font-size: .95rem; font-weight: 600; }
 .chart figcaption span { color: var(--muted); font-size: .85rem; }
@@ -57,10 +51,10 @@ h1 { margin: 0; font-size: 1.75rem; line-height: 1.25; }
 .chart-years span { position: absolute; }
 .chart-note { margin: .25rem 0 0; color: var(--muted); font-size: .85rem; }
 
-.archive { margin-top: 2rem; border-top: 1px solid var(--border); padding-top: 1.25rem; }
+.archive { margin-top: 1.5rem; }
 .archive-top { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: .5rem 1rem; margin-bottom: .8rem; }
-.archive-top h2 { margin: 0; font-size: 1.2rem; }
 .archive-top p { margin: .15rem 0 0; color: var(--muted); font-size: .9rem; }
+.archive-top .snapshot-dates { margin-top: .4rem; color: var(--ink); font-size: 1rem; }
 .archive-tabs { display: flex; gap: 0; flex: none; }
 .archive-tabs button { border: 1px solid #888; padding: .3rem .75rem; color: var(--ink); background: #f4f4f4; font-size: .9rem; white-space: nowrap; }
 .archive-tabs button + button { border-left: 0; }
@@ -94,14 +88,14 @@ h1 { margin: 0; font-size: 1.75rem; line-height: 1.25; }
 }
 .filter input::placeholder { color: #767676; }
 .filter input[aria-invalid="true"] { border-color: #b00020; }
-.reset, .pager button, button.review-export { border: 1px solid #888; border-radius: 3px; color: var(--ink); background: #f4f4f4; font-size: .9rem; }
+.reset, .pager button, button.csv-export { border: 1px solid #888; border-radius: 3px; color: var(--ink); background: #f4f4f4; font-size: .9rem; }
 .reset { min-height: 2.2rem; padding-inline: .75rem; }
-.reset:hover, .pager button:not(:disabled):hover, button.review-export:hover { background: #e8e8e8; }
+.reset:hover, .pager button:not(:disabled):hover, button.csv-export:hover { background: #e8e8e8; }
 .result-tools { min-height: 52px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .35rem .8rem; }
 .result-tools p { margin: 0 auto 0 0; color: var(--muted); font-size: .9rem; }
 .queue-exports { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem 1rem; }
-.review-export { font-size: .9rem; }
-button.review-export { padding: .25rem .6rem; }
+.csv-export { font-size: .9rem; }
+button.csv-export { padding: .25rem .6rem; }
 .queue-order { color: var(--muted); font-size: .9rem; }
 .sort-label { display: inline-flex; align-items: center; gap: .45rem; font-weight: 400; color: var(--muted); white-space: nowrap; }
 .sort-label select { width: auto; height: 2rem; }
@@ -166,16 +160,13 @@ dialog::backdrop { background: rgb(0 0 0 / 35%); }
 .evidence blockquote { margin: 0; }
 .evidence-review { border-inline-start-color: var(--flag); }
 .evidence-review figcaption { color: var(--flag); }
-.topic-proposals { margin-top: .8rem; padding-top: .6rem; border-top: 1px solid var(--border); }
-.topic-proposals h3 { margin: 0; font-size: .95rem; }
-.proposal-label { margin: .7rem 0 0; font-size: .9rem; font-weight: 600; }
 
 @media (max-width: 1010px) {
   .shell { width: calc(100% - 2rem); }
   .filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 720px) {
-  .overview { grid-template-columns: minmax(0, 1fr); gap: 1.25rem; margin-top: 1rem; }
+  .archive { margin-top: 1rem; }
   .chart-bars { height: 80px; }
   .archive-top { align-items: flex-start; flex-direction: column; }
   .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
