@@ -11,32 +11,31 @@ FDA website material is in the U.S. public domain unless marked otherwise.
 [FDA website policy](https://www.fda.gov/about-fda/about-website/website-policies)
 
 Run the [README installation commands](../README.md#rebuild-the-sample).
-Then go to the parent of the clone and create a separate working directory.
-The live download can take a few minutes under FDA's crawl rules.
+Stay at the root of the clone. Collection updates the snapshot in `build/source`.
+The first download can take a few minutes under FDA's crawl rules.
 
 ```sh
-mkdir case-infant-formula
-cd case-infant-formula
-cp ../warning-letter-workbench/examples/infant-formula-urls.txt .
-uv run --project ../warning-letter-workbench docai collect --urls infant-formula-urls.txt
-uv run --project ../warning-letter-workbench docai build --input build/source/fda_letters.jsonl \
-  --manifest build/source/source_manifest.json --output bundle
-uv run --project ../warning-letter-workbench docai search --input bundle --cfr '106.55(a)'
-uv run --project ../warning-letter-workbench docai search --input bundle --cfr '106.55(a)' \
-  --output infant-formula-matches.csv
+uv run docai collect --urls examples/infant-formula-urls.txt
 ```
 
 ```text
 Collected 3 of 3 URL-list entries.
+```
+
+Build the case bundle after collection succeeds, then export the matching letters.
+
+```sh
+uv run docai build --input build/source/fda_letters.jsonl \
+  --manifest build/source/source_manifest.json --output build/infant-formula
+uv run docai search --input build/infant-formula --cfr '106.55(a)' \
+  --output build/infant-formula-matches.csv
+```
+
+```text
 Extracted 3 letters, routed 3 fields to review.
-Open bundle/index.html in your browser.
-Issue date  Company                         Category  21 CFR
-2023-08-30  ByHeart, Inc.                   Food      106 | 106.55 | 106.150 | 106.55(a)
-2023-08-30  Perrigo Wisconsin, LLC          Food      106 | 106.55 | 106.150 | 106.55(a)
-2023-08-30  Reckitt/Mead Johnson Nutrition  Food      106 | 106.30 | 106.55 | 106.150 | 106.55(a)
+Open build/infant-formula/index.html in your browser.
 Matched 3 of 3 letters.
-Matched 3 of 3 letters.
-Wrote infant-formula-matches.csv.
+Wrote build/infant-formula-matches.csv.
 ```
 
 Each letter cites the requested subsection. The exported `source_url` links to

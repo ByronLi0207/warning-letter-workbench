@@ -27,27 +27,43 @@ To open the example citation, append `#record=0b326c0c6e679768&field=cfr` to the
 
 For a repeat build from installed dependencies, run `uv run --no-sync --offline docai demo`. For a clean verification, follow `uv sync --locked` with `bash scripts/ci.sh`.
 
-Build outputs activate together. Add `--details` to the original `demo` or `build` command to print the pinned directory for files from that run. Use `--static` for an empty directory or to rebuild an existing generated static bundle. Keep analyst files in a separate directory.
+Build outputs activate together. Add `--details` to `demo` or `build` to print the pinned directory for that run. Use `--static` for an empty directory or to rebuild a generated static bundle. Keep analyst files in a separate directory.
 
-The demo prints:
+```sh
+uv run docai demo --details
+```
 
 ```text
 Extracted 119 letters, routed 147 fields to review.
 Open build/index.html in your browser.
+Pinned bundle directory: build/.docai-bundles/version-23f45b233868770d7272227dbe972eda5c167fdad53875d88893dcbb239cd98c
 ```
+
+The version path depends on the build. The demo prints the first two lines when run without `--details`.
 
 ## Collect letters by date
 
-Run `build` after `collect` succeeds.
+Collect up to two letters by issue date.
 
 ```sh
-uv run docai collect --start 2026-10-01 --end 2026-11-30 --limit 24 &&
+uv run docai collect --start 2026-10-01 --end 2026-11-30 --limit 2
+```
+
+```text
+FDA archive frame: 101 URLs; selected bodies: 2
+FDA bodies: 1 attempted; 1 available
+FDA bodies: 2 attempted; 2 available
+```
+
+Counts can vary as the FDA archive changes. Run `build` after `collect` succeeds.
+
+```sh
 uv run docai build --input build/source/fda_letters.jsonl \
   --manifest build/source/source_manifest.json \
   --output build/refresh --report-month 2026-11
 ```
 
-The collector follows fda.gov's robots policy and waits at least 30 seconds between requests. A fresh collection of 24 letters takes about 14 minutes or longer, including the archive pages.
+The collector follows fda.gov's robots policy and waits at least 30 seconds between requests. With `--limit 24`, a fresh collection takes about 14 minutes or longer, including the archive pages.
 
 ### Refresh from FDA
 
@@ -104,7 +120,39 @@ If you already have a UTF-8 CSV for the full period, include `Posted Date`, `Com
 
 Dates can use `2026-12-08`, `12/8/2026`, or `Dec 8, 2026`. Quote CSV values that contain commas. Blank rows are ignored.
 
-The [example CSV](../examples/fda-posted-example.csv) contains fictional letters and links. This example uses a custom range and two subject terms. Run it from the repository root.
+The [example CSV](../examples/fda-posted-example.csv) contains fictional letters and links. From the repository root, view the available options.
+
+```sh
+uv run docai posted --help
+```
+
+```text
+usage: docai posted [-h] --input INPUT --start YYYY-MM-DD --end YYYY-MM-DD
+                    [--subject TEXT] --output OUTPUT
+
+options:
+  -h, --help          show this help message and exit
+  --input INPUT       FDA list CSV with links
+  --start YYYY-MM-DD  First posting date, inclusive
+  --end YYYY-MM-DD    Last posting date, inclusive
+  --subject TEXT      Require this text in the subject. Repeat to require all
+                      terms.
+  --output OUTPUT     Output .csv or .xlsx file
+```
+
+Export the letters posted over seven days.
+
+```sh
+uv run docai posted --input examples/fda-posted-example.csv \
+  --start 2026-12-02 --end 2026-12-08 --output build/posted-week.csv
+```
+
+```text
+Selected 2 of 2 letters posted from 2026-12-02 through 2026-12-08 (5 input rows).
+Wrote build/posted-week.csv.
+```
+
+Use `--subject` to narrow a custom date range.
 
 ```sh
 uv run docai posted --input examples/fda-posted-example.csv \
@@ -142,6 +190,8 @@ uv run docai collect --urls examples/urls.txt
 ```text
 Collected 2 of 2 URL-list entries.
 ```
+
+The [infant formula case](../docs/case-infant-formula.md) uses a list of three letters and exports matches for one subsection.
 
 Add `--details` for a CSV after the summary with file, line, column, source URL, status and reason. When different links lead to the same final FDA letter, the collector keeps one letter and marks the other entries `merged`. The command exits with status 1 if any entry is invalid, failed or skipped.
 
@@ -191,6 +241,21 @@ Run evaluation after the demo:
 ```sh
 uv run docai evaluate --source data/fda_letters.jsonl
 ```
+
+The output starts with the field scores.
+
+```text
+Comparison with 64 provisional references
+Field          Precision   Recall    Exact   Routed    TP/FP/FN
+company           100.0%   100.0%   100.0%     0.0%      64/0/0
+letter_date       100.0%   100.0%   100.0%     0.0%      64/0/0
+office            100.0%   100.0%   100.0%     0.0%      64/0/0
+category           92.2%    92.2%    92.2%    10.9%      59/5/5
+cfr               100.0%    99.6%    98.4%    15.6%     243/0/1
+topics             88.0%    70.0%    17.2%   100.0%   147/20/63
+```
+
+It also reports review coverage, a product-header baseline and recall for each theme.
 
 ## Serve a public generation locally
 
