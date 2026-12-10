@@ -120,6 +120,33 @@ def test_static_exchange_keeps_prior_tree_on_interrupt(tmp_path, monkeypatch):
     assert all(not artifact.is_symlink() for artifact in output.iterdir())
 
 
+def test_static_exchange_preserves_authored_case(tmp_path):
+    output = tmp_path / "output"
+    copytree(ROOT / "docs", output)
+    case = output / "case-authored.md"
+    case.write_bytes(b"# Authored case\r\n")
+    pending = staging(tmp_path, "new")
+
+    assert bundle.publish_bundle(pending, output, static=True) == output
+    assert case.read_bytes() == b"# Authored case\r\n"
+    assert (output / "letters.jsonl").read_text() == "new"
+
+
+@pytest.mark.parametrize("kind", ["directory", "symlink"])
+def test_static_exchange_refuses_nonfile_case_paths(tmp_path, kind):
+    output = tmp_path / "output"
+    copytree(ROOT / "docs", output)
+    case = output / "case-unrelated.md"
+    if kind == "directory":
+        case.mkdir()
+    else:
+        case.symlink_to(output / "index.html")
+    pending = staging(tmp_path, "new")
+
+    with pytest.raises(ValueError, match="case-unrelated.md is unrelated"):
+        bundle.publish_bundle(pending, output, static=True)
+
+
 def test_static_exchange_refuses_to_replace_unrelated_files(tmp_path):
     output = staging(tmp_path, "previous")
     pending = staging(tmp_path, "new")

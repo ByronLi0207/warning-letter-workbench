@@ -106,7 +106,7 @@ uv run docai search --input examples/warning-letters.csv --company "Cedar Inlet"
 
 Company text matches anywhere in the name, category names match exactly, and both ignore case. Dates include both endpoints. A CFR part matches sections in that part. Use each search option once.
 
-A subsection query checks each letter's citations. If a letter gives only the section, the search lists it as `subsection unknown` for review. The match count includes confirmed citations.
+A subsection query checks each letter's citations. The built `letters.csv` retains full section and subsection numbers written with Title 21 CFR. If the CSV has only a section number for a letter, the search lists it as `subsection unknown` for review. The match count includes confirmed citations. Check the original letter for shorthand citations.
 
 Add `--output matches.csv` or `--output matches.xlsx` to export all source columns. When there are candidates to review, the export adds a CFR match status column.
 

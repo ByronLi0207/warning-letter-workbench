@@ -455,6 +455,14 @@
             "review_required": {
               "type": "boolean"
             },
+            "subsections": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[0-9]+\\.[0-9]+[a-z]?(?:-[0-9]+)?(?:\\([a-z0-9]+\\))+$"
+              },
+              "uniqueItems": true
+            },
             "analyst_review": {
               "type": "object",
               "additionalProperties": false,

@@ -153,7 +153,9 @@ def _looks_like_citation(text: str, match: re.Match) -> bool:
     )
 
 
-def _chain(text: str, first: re.Match) -> tuple[list[str], int, list[int]]:
+def _chain(
+    text: str, first: re.Match, *, subsections: set[str] | None = None,
+) -> tuple[list[str], int, list[int]]:
     values = []
     unresolved = []
     section_part = None
@@ -186,6 +188,8 @@ def _chain(text: str, first: re.Match) -> tuple[list[str], int, list[int]]:
             subsection_anchor = False
         if value is not None:
             values.append(value)
+            if subsections is not None and match["subsections"] and "." in match["unit"]:
+                subsections.add((value + match["subsections"]).lower())
             section_part = value.split(".", 1)[0] if "." in value else None
             subsection_anchor = section_part is not None
         end = match.end()
@@ -204,7 +208,9 @@ def _prior_title(anchors: list[re.Match], position: int) -> str | None:
     return next((anchor[1] for anchor in reversed(anchors) if anchor.start() < position), None)
 
 
-def _extract_cfr(paragraphs: list[str]) -> tuple[list[str], list[str], bool, bool]:
+def _extract_cfr(
+    paragraphs: list[str], *, subsections: set[str] | None = None,
+) -> tuple[list[str], list[str], bool, bool]:
     direct = {}
     contextual = {}
     unresolved = []
@@ -220,7 +226,9 @@ def _extract_cfr(paragraphs: list[str]) -> tuple[list[str], list[str], bool, boo
             chunk = text[:end]
             if match := _FIRST_CITATION.match(chunk, anchor.end()):
                 title = anchor[1]
-                values, chain_end, ambiguities = _chain(chunk, match)
+                values, chain_end, ambiguities = _chain(
+                    chunk, match, subsections=subsections if title == "21" else None,
+                )
                 chain_ends.append((chain_end, title))
                 citation_spans.append((anchor.end(), chain_end))
                 for value in values:
@@ -481,11 +489,14 @@ def extract(source: dict, threshold: float = DEFAULT_THRESHOLD, *, review_all_to
 
     paragraphs = source.get("paragraphs", [])
     subject = _text(source.get("subject") or "")
-    citations, cfr_evidence, contextual, unresolved = _extract_cfr(paragraphs)
+    subsections: set[str] = set()
+    citations, cfr_evidence, contextual, unresolved = _extract_cfr(paragraphs, subsections=subsections)
     fields["cfr"] = _field(
         citations, (0.74 if contextual else 0.97) if citations else 0.55,
         cfr_evidence, "title_21_context" if contextual else "title_21_pattern", threshold,
     )
+    if subsections:
+        fields["cfr"]["subsections"] = sorted(subsections, key=lambda value: (_number_key(value), value))
     if unresolved:
         fields["cfr"].update(
             confidence=0.55, method="title_21_unresolved_shorthand", review_required=True,

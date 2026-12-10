@@ -86,7 +86,11 @@ def letter_schema() -> dict:
             }),
         }),
     }
-    for name, field in schema["properties"]["fields"]["properties"].items():
+    schema_fields = schema["properties"]["fields"]["properties"]
+    schema_fields["cfr"]["properties"]["subsections"] = _array({
+        "type": "string", "pattern": r"^[0-9]+\.[0-9]+[a-z]?(?:-[0-9]+)?(?:\([a-z0-9]+\))+$",
+    })
+    for name, field in schema_fields.items():
         analyst = _object({
             "decision": {"enum": list(REVIEW_STATES)},
             "original_value": fields[name],
@@ -235,14 +239,20 @@ def letters_csv_lines(records: list[dict]):
                         for column in (name, f"{name}_confidence", f"{name}_review_required")] + review_columns
     rows = (
         [record[column] for column in prefix]
-        + [record["fields"][name][key] for name in FIELDS
-           for key in ("value", "confidence", "review_required")]
+        + [cell for name in FIELDS for cell in _csv_field_values(name, record["fields"][name])]
         + [_review_state(record["fields"][name]) for name in FIELDS if reviewed]
         + [record["fields"][name].get("analyst_review", {}).get(key, "")
            for name in FIELDS if reviewed for key in REVIEW_NOTE_LIMITS]
         for record in records
     )
     return _csv_lines(chain((headers,), rows))
+
+
+def _csv_field_values(name: str, field: dict) -> tuple:
+    value = field["value"]
+    if name == "cfr" and value:
+        value = value + [citation for citation in field.get("subsections", ()) if citation.partition("(")[0] in value]
+    return value, field["confidence"], field["review_required"]
 
 
 def _review_state(field: dict) -> str:

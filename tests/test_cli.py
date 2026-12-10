@@ -126,6 +126,34 @@ def test_build_emits_portable_bundle_and_safe_csv(tmp_path, capsys):
     assert (output / "sample-overview.pdf").read_bytes().startswith(b"%PDF")
 
 
+def test_build_keeps_explicit_title_21_subsections_searchable(tmp_path, capsys):
+    source = tmp_path / "source.jsonl"
+    source.write_text(json.dumps({
+        "source_url": "https://www.fda.gov/example", "source_sha256": "1" * 64,
+        "letter_date": "2023-08-30", "company": "Example Formula Company",
+        "paragraphs": [
+            "These controls are required under 21 C.F.R. § 106.55(a).",
+            "The report also cites 40 C.F.R. § 106.55(b).",
+        ],
+    }) + "\n")
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text('{"documents": 1}')
+    bundle = tmp_path / "bundle"
+    assert main(["build", "--input", str(source), "--manifest", str(manifest),
+                 "--output", str(bundle)]) == 0
+    capsys.readouterr()
+
+    for citation, matches in [("106.55(a)", 1), ("106.55(b)", 0), ("106.55", 1)]:
+        assert main(["search", "--input", str(bundle), "--cfr", citation]) == 0
+        result = capsys.readouterr()
+        assert f"Matched {matches} of 1 letters." in result.out
+        assert result.err == ""
+    with (bundle / "letters.csv").open(newline="") as handle:
+        assert next(csv.DictReader(handle))["cfr"] == "106.55 | 106.55(a)"
+    record = json.loads((bundle / "letters.jsonl").read_text())
+    assert record["fields"]["cfr"]["value"] == ["106.55"]
+
+
 def test_build_rejects_manifest_count_mismatch(tmp_path, capsys):
     source = tmp_path / "source.jsonl"
     manifest = tmp_path / "manifest.json"

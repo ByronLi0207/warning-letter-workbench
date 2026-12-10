@@ -9,6 +9,7 @@ import os
 import sys
 import tempfile
 from pathlib import Path
+from shutil import copy2
 
 from .snapshot import FRAME, _replace_link, _stage, _target
 
@@ -195,17 +196,23 @@ def _static_publication(staging: Path, output: Path) -> Path:
     if output.is_dir():
         entries = sorted(output.iterdir())
         generated_names = _STATIC_CORE | _STATIC_REPORTS.keys() | {"metrics.json", FRAME}
+        authored_cases = []
         for path in entries:
-            if path.name not in generated_names or path.is_symlink() or not path.is_file():
+            is_case = path.match("case-*.md")
+            if path.is_symlink() or not path.is_file() or (path.name not in generated_names and not is_case):
                 raise ValueError(
                     f"{os.path.relpath(output)}: {path.name} is unrelated or part of a managed bundle. "
                     "Choose an empty output directory."
                 )
+            if is_case:
+                authored_cases.append(path)
         if entries and not _is_generated_static(output, {path.name for path in entries}):
             raise ValueError(
                 f"{os.path.relpath(output)}: The destination contains unrelated files or has unknown bundle provenance. "
                 "Choose an empty output directory."
             )
+        for path in authored_cases:
+            copy2(path, staging / path.name)
         _exchange_directories(staging, output)
     else:
         staging.replace(output)
