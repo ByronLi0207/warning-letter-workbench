@@ -2,23 +2,21 @@
 
 ## Open the offline table
 
-The sample covers 119 of 1,875 FDA archive entries with issue dates from December 2023 through November 2026. Download the repository and open your local `docs/index.html` in a browser. The page works offline.
+Open your local `docs/index.html` in a browser. Filter by company, CFR section, category or date, then click a company to see the evidence for each field.
 
-![The letter table with filters for company, CFR citation, product category and issue date](../media/workbench.png)
+Use Download filtered letters CSV to share the matching rows, including 21 CFR citations and any available FDA links. Download full sample CSV saves all sampled letters.
+
+To open the example citation, append `#record=0b326c0c6e679768&field=cfr` to the address for `docs/index.html` and reload the page. You can also open the full address with the fragment in a new tab.
 
 ## What is in the build
 
 | File | Contents |
 | --- | --- |
-| `index.html` | The table above. Filter by company, CFR section, category or date. Click a company to see the evidence for each field. |
+| `index.html` | The offline table and field evidence. |
 | `letters.csv` | One row per letter, for a spreadsheet or database. |
 | `letters.jsonl` | Every field with its evidence passages, confidence and review flag. The format is in `letter.schema.json`. |
 | `review-queue.csv` | One row per flagged field, lowest confidence first. |
 | `sample-overview.pdf` | Sample coverage, monthly counts and the most cited sections. |
-
-Use Download filtered letters CSV to share the matching rows, including 21 CFR citations and any available FDA links. Download full sample CSV saves all sampled letters.
-
-To open an example citation in your local page, append `#record=0b326c0c6e679768&field=cfr` to the browser address for `docs/index.html`.
 
 ## Rebuild the bundled sample
 
@@ -26,11 +24,10 @@ To open an example citation in your local page, append `#record=0b326c0c6e679768
 2. From the repository root, run `uv run --locked docai demo`.
 3. Open `build/index.html`. Use the company field, CFR filter, category selector, or date inputs. Open an individual result to see field evidence and the FDA source.
 4. Open `build/sample-overview.pdf` and confirm the issue-date window and number of archive records.
-5. Run `uv run docai evaluate --source data/fda_letters.jsonl` to inspect per-field scores on the frozen sample.
 
 For a repeat build from installed dependencies, run `uv run --no-sync --offline docai demo`. For a clean verification, follow `uv sync --locked` with `bash scripts/ci.sh`.
 
-Build outputs activate together. Open the dashboard through the launcher, or run the build with `--details` to find the pinned generation directory for multi-file reads. Use `--static` to create a flat directory for viewing or copying as a standalone bundle.
+Build outputs activate together. Add `--details` to the original `demo` or `build` command to print the pinned directory for files from that run. Use `--static` to create a flat directory for viewing or copying as a standalone bundle.
 
 The demo prints:
 
@@ -39,14 +36,12 @@ Extracted 119 letters, routed 147 fields to review.
 Open build/index.html in your browser.
 ```
 
-Add `--details` to `demo` or `build` to see the fixed directory for matching review files. Both commands exit with status 2 for unsupported options.
-
 ## Collect letters by date
 
-Wait for `collect` to finish before running `build`.
+Run `build` after `collect` succeeds.
 
 ```sh
-uv run docai collect --start 2026-10-01 --end 2026-11-30 --limit 24
+uv run docai collect --start 2026-10-01 --end 2026-11-30 --limit 24 &&
 uv run docai build --input build/source/fda_letters.jsonl \
   --manifest build/source/source_manifest.json \
   --output build/refresh --report-month 2026-11
@@ -54,7 +49,7 @@ uv run docai build --input build/source/fda_letters.jsonl \
 
 The collector follows fda.gov's robots policy and waits at least 30 seconds between requests. A fresh collection of 24 letters takes about 14 minutes or longer, including the archive pages. Run the same command to resume after an interruption. Use a new `--cache` directory to fetch an updated archive.
 
-The [analyst runbook](#triage-fields) shows how to merge reviewed decisions into a private build.
+See [Triage fields](#triage-fields) to merge reviewed decisions into a private build.
 
 ## Collect a list of FDA links
 
@@ -71,11 +66,19 @@ Collected 2 of 2 URL-list entries.
 
 Add `--details` for a CSV after the summary with file, line, column, source URL, status and reason. The command exits with status 1 if any entry is invalid, failed or skipped.
 
-Successful letters go to `build/source/fda_letters.jsonl` with `build/source/source_manifest.json`. Run the `build` command above with `--output build/targets` and omit `--report-month`. Use `--input build/targets` with `search`.
+If the run publishes a snapshot, build and search it with these commands.
+
+```sh
+uv run docai build --input build/source/fda_letters.jsonl \
+  --manifest build/source/source_manifest.json --output build/targets &&
+uv run docai search --input build/targets --cfr 111.70
+```
+
+A run with some successful letters can publish despite individual bad links. The build's `source-manifest.json` keeps the `url_list_counts` for requested, succeeded, failed and skipped entries. Invalid lines count as failed. Keep the `--details` output for per-line results. For a stopped run, see [Troubleshooting](#troubleshooting) before building.
 
 ## Search for matching letters
 
-Search a built bundle with `--input build` or pass a letters CSV directly. This example uses fictional records.
+Search a built bundle such as `build` or `build/targets`, or pass a letters CSV directly. This example combines filters on fictional records.
 
 Use a UTF-8 CSV with `company`, `letter_date`, `category`, and `cfr` headers. Write dates as `YYYY-MM-DD`, separate CFR citations with `|`, and quote cells that contain commas. Leave missing values blank and keep the column separators.
 
@@ -85,14 +88,7 @@ uv run docai search --input examples/warning-letters.csv --company "Cedar Inlet"
   --start 2025-01-01 --end 2025-03-31
 ```
 
-```text
-Issue date  Company                      Category             21 CFR
-2025-03-20  Cedar Inlet Nutrition LLC    Dietary supplements  111.70
-2025-01-07  Cedar Inlet Nutrition, Inc.  Dietary supplements  111.70 | 111.75
-Matched 2 of 6 letters.
-```
-
-Company text matches anywhere in the name, category names match exactly, and both ignore case. Dates include both endpoints. A CFR part matches sections in that part.
+Company text matches anywhere in the name, category names match exactly, and both ignore case. Dates include both endpoints. A CFR part matches sections in that part. A subsection query uses any subsection citations supplied for that section. When the input only has the section, the search reports that it looked up the section instead.
 
 Add `--output matches.csv` or `--output matches.xlsx` to export all source columns for the matching letters.
 
@@ -212,7 +208,8 @@ The audit checks the tracked tree, rebuilt bundle, screenshot text and all reach
 | Symptom | Check |
 | --- | --- |
 | An individual letter or redirect is policy-denied | The collector records that URL as unavailable and continues with the selected sample. |
-| FDA returns HTTP 403 or repeated HTTP 429 | The collector stops with the prior snapshot active. Inspect the collection log and FDA policy before resuming with the same cache. |
+| FDA returns HTTP 403 or repeated HTTP 429 during archive collection | The command exits with an error and keeps the prior snapshot active. Check FDA policy before resuming with the same cache. |
+| FDA returns HTTP 403 or repeated HTTP 429 during URL-list collection | The command exits with status 1 and keeps the prior snapshot active. Use `--details` on the collection command to see the failed link and any skipped entries. Check FDA policy before resuming with the same cache. |
 | A review import reports a stale fingerprint | Reopen the matching source and evidence in the current export, then record a fresh decision. |
 | Issue date falls outside the manifest window | The build rejects the input before writing artifacts. Fix the source or use its matching manifest. |
 | An issue date appears missing | Check the index manifest and the letter issue date. An FDA posting date can be later. |

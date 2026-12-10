@@ -607,15 +607,16 @@ def _read_url_list(path: Path) -> list[URLResult]:
 
 
 def collect_urls(path: Path, cache_dir: Path, output: Path, manifest: Path, *,
-                 pacing_dir: Path | None = None, reviewed_names_path: Path | None = None) -> list[URLResult]:
-    """Collect only listed pages and publish any successful letters as one snapshot."""
+                 pacing_dir: Path | None = None,
+                 reviewed_names_path: Path | None = None) -> tuple[list[URLResult], bool]:
+    """Collect listed pages and report whether the run published a snapshot."""
     validate_output_paths(output, manifest)
     if path.resolve() in {target.resolve() for target in (output, manifest, manifest.with_name(FRAME))}:
         raise ValueError(f'{path}: Use a URL list separate from the collection outputs.')
     results = _read_url_list(path)
     pending = [result for result in results if result.status == 'pending']
     if not pending:
-        return results
+        return results, False
 
     reviewed_names = load_reviewed_names(reviewed_names_path)
     client = FDAClient(cache_dir, pacing_dir=pacing_dir)
@@ -634,20 +635,26 @@ def collect_urls(path: Path, cache_dir: Path, output: Path, manifest: Path, *,
         except HTTPError as error:
             result.reason = f'HTTP {error.code} from FDA.'
             if error.code in {403, 429}:
-                stopped = f'Collection stopped after FDA returned HTTP {error.code}.'
+                remedy = 'Check FDA access and retry with the same cache.' if error.code == 403 else (
+                    'Wait before retrying with the same cache.'
+                )
+                result.reason += f' {remedy}'
+                stopped = f'Collection stopped after FDA returned HTTP {error.code}. {remedy}'
             elif error.code == 404:
                 result.reason += ' Check the link in the FDA archive.'
+            else:
+                result.reason += ' Check the FDA page and retry later.'
         except CrawlPolicyError:
-            result.reason = 'Source or redirect disallowed by FDA crawl policy.'
+            result.reason = 'Source or redirect disallowed by FDA crawl policy. Check the FDA page directly.'
         except (TimeoutError, URLError, HTTPException):
             result.reason = 'Request to FDA failed. Retry later.'
         except ValueError:
-            result.reason = 'FDA response or collector cache data was invalid.'
+            result.reason = 'FDA response or collector cache data was invalid. Check the FDA page and cache.'
         else:
             try:
                 letter = normalize_letter({'source_url': url}, payload, reviewed_names=reviewed_names)
             except ValueError:
-                result.reason = 'FDA warning letter metadata was invalid.'
+                result.reason = 'FDA warning letter metadata was invalid. Check the FDA page directly.'
             else:
                 if letter is None:
                     result.reason = 'Unsupported or missing warning letter text. Check the FDA page directly.'
@@ -656,8 +663,8 @@ def collect_urls(path: Path, cache_dir: Path, output: Path, manifest: Path, *,
                     latest = max(latest, client.path_for(url).stat().st_mtime)
                     result.status = 'collected'
         if client.rules is None:
-            result.reason += ' FDA robots rules could not be loaded.'
-            stopped = stopped or 'Collection stopped because FDA robots rules could not be loaded.'
+            result.reason += ' FDA robots rules could not be loaded. Check FDA access and retry with the same cache.'
+            stopped = stopped or 'FDA robots rules could not be loaded. Check FDA access and retry with the same cache.'
 
     aliases = private_source_ids(
         ({'source_url': result.source_url} for result in pending), cache_dir / PRIVATE_SOURCE_MAP,
@@ -665,7 +672,7 @@ def collect_urls(path: Path, cache_dir: Path, output: Path, manifest: Path, *,
     )
     for result in pending:
         result.source_url = aliases.get(result.source_url, result.source_url)
-    if successes:
+    if successes and not stopped:
         snapshot = _jsonl_bytes(publish_source_record(letter, aliases, reviewed_names=reviewed_names)
                                 for letter in successes)
         metadata = {
@@ -679,10 +686,17 @@ def collect_urls(path: Path, cache_dir: Path, output: Path, manifest: Path, *,
             'robots_sha256': digest(client.path_for(ROBOTS_URL).read_bytes()),
             'robots_url': ROBOTS_URL,
             'snapshot_sha256': digest(snapshot),
+            'url_list_counts': {
+                'requested': len(results),
+                'succeeded': len(successes),
+                'failed': sum(result.status in {'invalid', 'failed'} for result in results),
+                'skipped': sum(result.status == 'skipped' for result in results),
+            },
         }
         manifest_bytes = (json.dumps(metadata, indent=2, sort_keys=True) + '\n').encode()
         publish_snapshot(output, manifest, snapshot, manifest_bytes, b'')
-    return results
+        return results, True
+    return results, False
 
 
 def collect(start: date, end: date, cache_dir: Path, output: Path, manifest: Path, *,

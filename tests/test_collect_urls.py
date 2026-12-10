@@ -147,13 +147,54 @@ def test_url_collection_stops_after_fda_forbids_requests(tmp_path, monkeypatch, 
     (tmp_path / "urls.txt").write_text(f"{good}\n{forbidden}\n{skipped}\n", encoding="utf-8")
 
     assert main(["collect", "--urls", "urls.txt", "--details"]) == 1
-    summary, details = read_details(capsys.readouterr().out)
+    output = capsys.readouterr()
+    summary, details = read_details(output.out)
     assert summary == "Collected 1 of 3 URL-list entries."
     assert [row["status"] for row in details] == ["collected", "failed", "skipped"]
     assert "HTTP 403" in details[1]["reason"] and "HTTP 403" in details[2]["reason"]
     assert [url for url, _ in requests] == [source.ROBOTS_URL, good, forbidden]
-    snapshot = (tmp_path / "build/source/fda_letters.jsonl").read_text()
-    assert [json.loads(row)["source_url"] for row in snapshot.splitlines()] == [good]
+    assert not (tmp_path / "build/source/fda_letters.jsonl").exists()
+    assert "Source snapshot was not updated." in output.err
+
+
+def test_url_collection_host_stop_leaves_prior_snapshot_active(tmp_path, monkeypatch, capsys):
+    prefix = source.ORIGIN + source.LETTER_PATH
+    prior, good, forbidden = [prefix + slug for slug in ("alder-bay", "cedar-inlet", "forbidden")]
+    requests = install_fda_fixture(monkeypatch, {
+        prior: letter_page("Alder Bay Products LLC", "2025-03-22", "111.75"),
+        good: letter_page("Cedar Inlet Nutrition LLC", "2025-03-20", "111.70"), forbidden: 403,
+    })
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "prior.txt").write_text(f"{prior}\n", encoding="utf-8")
+    (tmp_path / "urls.txt").write_text(f"{good}\n  {forbidden}\n", encoding="utf-8")
+    assert main(["collect", "--urls", "prior.txt"]) == 0
+    current = tmp_path / "build/source/.source_manifest.json.snapshots/current"
+    previous = current.readlink()
+
+    assert main(["collect", "--urls", "urls.txt"]) == 1
+    output = capsys.readouterr()
+    assert current.readlink() == previous
+    assert "urls.txt: line 2, column 3: HTTP 403 from FDA." in output.err
+    assert "retry with the same cache" in output.err
+    assert "Source snapshot was not updated." in output.err
+    assert [url for url, _ in requests] == [source.ROBOTS_URL, prior, good, forbidden]
+
+
+def test_partial_url_collection_counts_follow_the_built_letters(tmp_path, monkeypatch, capsys):
+    good = source.ORIGIN + source.LETTER_PATH + "cedar-inlet"
+    install_fda_fixture(monkeypatch, {good: letter_page("Cedar Inlet Nutrition LLC", "2025-03-20", "111.70")})
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "urls.txt").write_text(f"https://fda.gov/wrong-path\n\n{good}\n", encoding="utf-8")
+
+    assert main(["collect", "--urls", "urls.txt", "--details"]) == 1
+    assert read_details(capsys.readouterr().out)[0] == "Collected 1 of 2 URL-list entries."
+    snapshot = tmp_path / "build/source/fda_letters.jsonl"
+    manifest = tmp_path / "build/source/source_manifest.json"
+    assert main(["build", "--input", str(snapshot), "--manifest", str(manifest), "--output", "build/targets"]) == 0
+    published = json.loads((tmp_path / "build/targets/source-manifest.json").read_text())
+    counts = {"requested": 2, "succeeded": 1, "failed": 1, "skipped": 0}
+    assert published["url_list_counts"] == json.loads(manifest.read_text())["url_list_counts"] == counts
+    assert published["documents"] == counts["succeeded"]
 
 
 @pytest.mark.parametrize("option", [("--start", "2025-01-01"), ("--end", "2025-12-31"), ("--limit", "1")])

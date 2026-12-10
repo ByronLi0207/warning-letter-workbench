@@ -26,6 +26,7 @@ const reasonLabels = {
   "below-cutoff": "Below score cutoff",
 };
 const unresolvedCitationLabel = "Unresolved CFR shorthand";
+const cfrNumber = /^(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+[a-z]?(?:-[0-9]+)?)?(?:\([a-z0-9]+\))*$/;
 
 function node(tag, text, className) {
   const element = document.createElement(tag);
@@ -95,14 +96,14 @@ function normalized(value) {
 }
 
 function normalizedCitation(value) {
-  return normalized(value).replace(/^(?:21\s*)?c\.?\s*f\.?\s*r\.?\s*/, "")
+  const citation = normalized(value).replace(/^(?:21\s*)?c\.?\s*f\.?\s*r\.?\s*/, "")
     .replace(/^[\s,:]*(?:parts?|sections?|§{1,2})\s*/, "")
-    .replace(/\s+/g, "").replace(/(?:\([a-z0-9]+\))+$/, "");
+    .replace(/\s+/g, "");
+  return cfrNumber.test(citation) ? citation.replace(/,/g, "") : null;
 }
 
-function matchesCitation(rawCitation, submitted) {
-  const citation = normalizedCitation(rawCitation);
-  return citation === submitted || citation.startsWith(submitted + ".");
+function matchesCitation(value, query) {
+  return value === query || value?.startsWith(query + ".") || value?.startsWith(query + "(");
 }
 
 function validDate(value) {
@@ -195,16 +196,15 @@ function showRecord(row, selectedField = null) {
     const score = percent.format(field.confidence);
     const state = fieldState(field);
     const badge = field.analyst_review ? state
-      : field.review_required ? score + " / " + reasonLabels[fieldReviewReason(key, field)] : score;
-    const badgeClass = field.review_required ? "field-score status-chip flagged" : "field-score status-chip";
-    heading.append(
-      node("span", labels[key], "field-name"),
-      node("span", badge, field.analyst_review || field.review_required ? badgeClass : "field-score"),
-      node("span", fieldValue(field), "field-value"),
-    );
+      : field.review_required ? reasonLabels[fieldReviewReason(key, field)] : "";
+    heading.append(node("span", labels[key], "field-name"));
+    if (badge) {
+      const badgeClass = field.review_required ? "field-score status-chip flagged" : "field-score status-chip";
+      heading.append(node("span", badge, badgeClass));
+    }
+    heading.append(node("span", fieldValue(field), "field-value"));
     element.append(heading);
     if (field.analyst_review) {
-      element.append(node("p", "Original extraction confidence / " + score, "field-meta"));
       if (state === "Corrected") {
         const original = fieldValue({ value: field.analyst_review.original_value });
         element.append(node("p", "Original extracted value / " + original, "field-meta"));
@@ -215,10 +215,17 @@ function showRecord(row, selectedField = null) {
         }
       }
     }
-    element.append(node("p", "Method / " + (field.method || "Unavailable").replaceAll("_", " "), "field-meta"));
     const evidence = field.evidence || [];
     if (evidence.length) element.append(...evidenceBlocks(key, evidence));
     else element.append(node("p", "No supporting passage captured.", "field-meta"));
+    const extraction = node("details", undefined, "field-meta");
+    const scoreLabel = field.analyst_review ? "Original extraction confidence / " : "Extraction confidence / ";
+    extraction.append(
+      node("summary", "Extraction details"),
+      node("p", scoreLabel + score, "field-meta"),
+      node("p", "Method / " + (field.method || "Unavailable").replaceAll("_", " "), "field-meta"),
+    );
+    element.append(extraction);
     return element;
   });
   byId("record-fields").replaceChildren(...details);
@@ -356,7 +363,15 @@ function initialize({records, summary, letters_csv: lettersCsv, review_queue: re
 
   function update() {
     const company = normalized(byId("company").value);
-    const citation = normalizedCitation(byId("citation").value);
+    const citationInput = byId("citation");
+    const citation = normalizedCitation(citationInput.value);
+    const invalidCitation = Boolean(citationInput.value.trim()) && citation === null;
+    const section = citation?.split("(")[0];
+    const subsection = citation && citation !== section;
+    const sectionFallback = subsection && !rows.some(row => row.cfr.some(value =>
+      normalizedCitation(value)?.startsWith(section + "(")));
+    const query = sectionFallback ? section : citation;
+    citationInput.setAttribute("aria-invalid", String(invalidCitation));
     const category = categoryInput.value;
     const state = byId("review-state").value;
     const fromInput = byId("date-from");
@@ -369,9 +384,9 @@ function initialize({records, summary, letters_csv: lettersCsv, review_queue: re
     const invalidRange = Boolean(!invalidDates && from && through && from > through);
     fromInput.setAttribute("aria-invalid", String(invalidFrom));
     throughInput.setAttribute("aria-invalid", String(invalidThrough || invalidRange));
-    const matches = row => !invalidDates && !invalidRange &&
+    const matches = row => !invalidCitation && !invalidDates && !invalidRange &&
       (!company || normalized(row.company).includes(company)) &&
-      (!citation || row.cfr.some(value => matchesCitation(value, citation))) &&
+      (!query || row.cfr.some(value => matchesCitation(normalizedCitation(value), query))) &&
       (!category || row.category === category) &&
       (reviewOnly || !state || row.states.has(state)) &&
       (!from || Boolean(row.date) && row.date >= from) &&
@@ -406,14 +421,19 @@ function initialize({records, summary, letters_csv: lettersCsv, review_queue: re
     const scope = reviewOnly ? reviewQueue.length : summary.letters;
     const noun = reviewOnly ? "field" : "letter";
     const matching = number.format(size) + " matching " + noun + (size === 1 ? "" : "s");
-    byId("result-status").textContent = size
+    const status = size
       ? "Showing " + number.format(offset + 1) + "–" + number.format(Math.min(offset + pageSize, size))
         + " of " + matching
         + (size === scope ? "" : " (" + number.format(scope) + " in view)")
       : matching;
+    const unit = section?.includes(".") ? "section" : "part";
+    byId("result-status").textContent = status + (sectionFallback
+      ? ` · Searched by ${unit} ${section}. This input has no subsection citations for that ${unit}.`
+      : "");
     const empty = byId("empty-state");
     empty.hidden = size > 0;
-    empty.textContent = invalidDates ? "Enter a valid date in YYYY-MM-DD format."
+    empty.textContent = invalidCitation ? "Enter a 21 CFR part or section such as 1271.10."
+      : invalidDates ? "Enter a valid date in YYYY-MM-DD format."
       : invalidRange ? "Choose an end date on or after the start date."
       : !rows.length ? "This sample contains no letters."
       : reviewOnly && !reviewQueue.length ? "This sample contains no flagged fields."

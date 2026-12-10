@@ -28,7 +28,7 @@ Four AI coding assistants annotated disjoint groups of selected letters from FDA
 | `letter_date` | Use the letter issue date in ISO 8601. The posting date and inspection dates are separate. |
 | `office` | Use the published issuing office. An office mentioned solely for replies or copies is a separate role. |
 | `category` | Select one primary product category from the list below using the product and alleged conduct. Consider the product as represented and handled in the letter even when a marketing claim causes FDA to treat it as a drug. Record meaningful ambiguity in the annotation. |
-| `cfr` | Record unique [Title 21 CFR](https://www.ecfr.gov/current/title-21) sections, with each subsection rolled up to its section such as `111.70`. A direct part-only citation is represented by its part, such as `111`. Use a local Title 21 anchor or other unambiguous cross-reference for shortened references. Exclude federal statutes such as 21 U.S.C. and other CFR titles. Retain stated endpoints of a section range. |
+| `cfr` | Record unique [Title 21 CFR](https://www.fda.gov/medical-devices/medical-device-databases/code-federal-regulations-title-21-food-and-drugs) sections, with each subsection rolled up to its section such as `111.70`. A direct part-only citation is represented by its part, such as `111`. Use a local Title 21 anchor or other unambiguous cross-reference for shortened references. Exclude federal statutes such as 21 U.S.C. and other CFR titles. Retain stated endpoints of a section range. |
 | `topics` | Select every evidenced allegation or remedial failure from the topic list below. Ignore general law, regulatory definitions and contact boilerplate unless used to establish a substantive finding. |
 
 ### Categories
@@ -72,10 +72,6 @@ The metrics JSON records per-category reference support, prediction counts, prec
 
 For each field, `routed` counts all review tasks on the evaluation set. `reviewed_errors` counts exact-field disagreements among those tasks. `unqueued_exact_match_rate` measures whole-field agreement among the unqueued fields and is undefined when every field is queued. `missed_disagreements` counts unqueued mismatches. Routing every theme field marks each measured theme disagreement and requires one theme check per letter. Use `--topic-review threshold` to measure threshold-only routing on the same data. At the default 0.78 cutoff, the rules give nonempty theme sets 0.82, so this comparator routes empty theme sets. Extraction scores describe the rules output under either policy.
 
-## Independent follow-up evaluation
+## What remains to verify
 
-The same provisional annotations support release regression measurements after the first review. To measure performance independently, freeze rules and cutoffs before drawing from a later snapshot. Assign near-identical letters to one group by issuing office and common template or normalized subject. Keep all members of a group on the same side of any development and evaluation split. Record the sampling frame, seed, template groups, category support and any intentional oversampling of rarer categories.
-
-Have two human reviewers label each selected letter separately without seeing predictions or one another's labels. Compare exact agreement on the scalar fields and both exact-set agreement and overlap on CFR and themes. An adjudicator should reconcile disagreements against the original letter, retaining both initial labels and the resolution. Report per-category support and the paired FDA header comparison on the adjudicated set.
-
-Time review-all and threshold-only routing against the same held-out template groups. Assign both policies within each group to different analysts and balance the assignments across groups so an analyst sees each letter only once. Report active minutes per assigned letter, completed fields, missed disagreements and post-review accuracy against the adjudicated labels. Account for template groups when estimating uncertainty. Independent labels, analyst minutes and corrected accuracy remain pending.
+The scores and routing counts use the same 64 provisional references for both review policies. Independent labels, analyst minutes and corrected accuracy remain pending. To check a reference by hand, [open its evidence and compare the labels with the letter](#review-and-reuse).

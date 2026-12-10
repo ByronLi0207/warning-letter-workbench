@@ -1,4 +1,4 @@
-"""Command-line entry point for acquisition and offline publication builds."""
+"""Search FDA warning letters and export the matches. Collect letters and build offline bundles."""
 
 from __future__ import annotations
 
@@ -140,8 +140,8 @@ def _collect(args: argparse.Namespace) -> int:
                 pacing_dir=args.pacing_dir, reviewed_names_path=args.reviewed_names)
         return 0
 
-    results = collect_urls(args.urls, args.cache, args.output, args.manifest,
-                           pacing_dir=args.pacing_dir, reviewed_names_path=args.reviewed_names)
+    results, published = collect_urls(args.urls, args.cache, args.output, args.manifest,
+                                      pacing_dir=args.pacing_dir, reviewed_names_path=args.reviewed_names)
     collected = sum(result.status == "collected" for result in results)
     print(f"Collected {collected} of {len(results)} URL-list entries.", flush=True)
     if args.details:
@@ -151,8 +151,10 @@ def _collect(args: argparse.Namespace) -> int:
         sys.stdout.writelines(_csv_lines(chain((header,), rows)))
     else:
         for result in results:
-            if result.status == "invalid":
+            if result.status != "collected":
                 print(f"{args.urls}: line {result.line}, column {result.column}: {result.reason}", file=sys.stderr)
+    if not published:
+        print("Source snapshot was not updated. Review the reported entries before running build.", file=sys.stderr)
     return int(collected != len(results))
 
 
@@ -210,7 +212,7 @@ def _parser() -> argparse.ArgumentParser:
     search = commands.add_parser("search", help="Filter warning letters and export the matches")
     search.add_argument("--input", type=Path, required=True, help="Built bundle directory or letters CSV")
     search.add_argument("--company", default="", help="Company text to find, ignoring case")
-    search.add_argument("--cfr", help="Title 21 CFR part or section")
+    search.add_argument("--cfr", help="Title 21 CFR part, section, or subsection")
     search.add_argument("--category", default="", help="Exact product category, ignoring case")
     search.add_argument("--start", metavar="YYYY-MM-DD", help="First issue date, inclusive")
     search.add_argument("--end", metavar="YYYY-MM-DD", help="Last issue date, inclusive")
@@ -222,11 +224,14 @@ def _parser() -> argparse.ArgumentParser:
     refresh.add_argument("--end", type=date.fromisoformat, help="Last issue date for archive collection")
     refresh.add_argument("--urls", type=Path, help="UTF-8 file with one FDA warning letter URL per line")
     refresh.add_argument("--details", action="store_true", help="Show URL-list results as CSV after the summary")
-    refresh.add_argument("--cache", type=Path, default=Path(".cache/fda"))
+    refresh.add_argument("--cache", type=Path, default=Path(".cache/fda"),
+                         help="Cache directory (default: %(default)s)")
     refresh.add_argument("--pacing-dir", type=Path, help="Shared project-local FDA host pacing directory")
     refresh.add_argument("--reviewed-names", type=Path, help="Private reviewed-name configuration JSON")
-    refresh.add_argument("--output", type=Path, default=COLLECTED_SNAPSHOT)
-    refresh.add_argument("--manifest", type=Path, default=COLLECTED_MANIFEST)
+    refresh.add_argument("--output", type=Path, default=COLLECTED_SNAPSHOT,
+                         help="Source JSONL path (default: %(default)s)")
+    refresh.add_argument("--manifest", type=Path, default=COLLECTED_MANIFEST,
+                         help="Source manifest path (default: %(default)s)")
     refresh.add_argument("--limit", type=int, help="Maximum archive letter targets (default: 120)")
     refresh.set_defaults(handler=_collect)
     return parser

@@ -84,6 +84,45 @@ def test_search_reads_bundles_and_matches_cfr_part_boundaries(tmp_path, capsys, 
     assert "Matched 2 of 3 letters." in output
 
 
+def test_search_matches_cfr_subsections_without_matching_siblings(tmp_path, capsys):
+    source = tmp_path / "supplier-review.csv"
+    source.write_text(
+        "company,letter_date,category,cfr,reference,review_owner\n"
+        "Example Supply,2026-01-02,Food,21 CFR 111.70(e)|111.75(a)(1),R-01,Quality\n"
+        "Example Trading,2026-01-01,Food,21 CFR 111.70(b)(1)|111.75,R-02,Procurement\n"
+        "Example Farm,2026-01-03,Food,117.135,R-03,Operations\n"
+    )
+    destination = tmp_path / "matches.csv"
+
+    assert main([
+        "search", "--input", str(source), "--cfr", "21 CFR 111.70(e)", "--output", str(destination),
+    ]) == 0
+    with destination.open(newline="") as handle:
+        assert [(row["reference"], row["review_owner"]) for row in csv.DictReader(handle)] == [("R-01", "Quality")]
+    result = capsys.readouterr()
+    assert "Matched 1 of 3 letters." in result.out
+    assert result.err == ""
+
+    assert main(["search", "--input", str(source), "--cfr", "111.70(b)"]) == 0
+    result = capsys.readouterr()
+    assert "Example Trading" in result.out
+    assert "Example Supply" not in result.out
+
+
+def test_search_reports_section_only_fallback_for_cfr_subsection(tmp_path, capsys):
+    source = tmp_path / "letters.csv"
+    source.write_text(
+        "company,letter_date,category,cfr\n"
+        "Example Supply,2026-01-02,Food,111.70|111.75(a)(1)\n"
+        "Example Farm,2026-01-03,Food,117.135\n"
+    )
+
+    assert main(["search", "--input", str(source), "--cfr", "21 C.F.R. § 111.70(e)"]) == 0
+    result = capsys.readouterr()
+    assert "Matched 1 of 2 letters." in result.out
+    assert "Searched by section 111.70. This input has no subsection citations for that section." in result.err
+
+
 @pytest.mark.parametrize(
     ("payload", "location"),
     [

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import re
+import sys
 import tempfile
 import unicodedata
 from argparse import Namespace
@@ -17,7 +18,7 @@ from .bundle import pin_bundle
 from .export import _write_csv
 
 REQUIRED_COLUMNS = ("company", "letter_date", "category", "cfr")
-CFR_NUMBER = re.compile(r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+[a-z]?(?:-[0-9]+)?)?")
+CFR_NUMBER = re.compile(r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+[a-z]?(?:-[0-9]+)?)?(?:\([a-z0-9]+\))*")
 INVALID_UTF8 = re.compile(r"[\udc80-\udcff]")
 
 
@@ -26,12 +27,16 @@ def _normalized(value: str) -> str:
 
 
 def _citation(value: str, location: str) -> str:
-    citation = re.sub(r"^(?:21\s*)?c\.?\s*f\.?\s*r\.?\s*", "", _normalized(value))
+    citation = re.sub(r"^(?:21\s*)?c\.?\s*f\.?\s*r\.?\s*", "", unicodedata.normalize("NFKC", value).strip().lower())
     citation = re.sub(r"^[\s,:]*(?:parts?|sections?|§{1,2})\s*", "", citation)
-    citation = re.sub(r"(?:\([a-z0-9]+\))+$", "", re.sub(r"\s+", "", citation))
+    citation = re.sub(r"\s+", "", citation)
     if not CFR_NUMBER.fullmatch(citation):
         raise ValueError(f"{location}: expected a 21 CFR part or section such as 1271.10, got {value!r}.")
     return citation.replace(",", "")
+
+
+def _matches_citation(value: str, query: str) -> bool:
+    return value == query or value.startswith((query + ".", query + "("))
 
 
 def _issue_date(value: str, location: str) -> date:
@@ -123,6 +128,7 @@ def _write_xlsx(path: Path, source: Path, header_line: int, headers: list[str], 
 def search_letters(args: Namespace) -> int:
     company, category = _normalized(args.company), _normalized(args.category)
     citation = _citation(args.cfr, "--cfr") if args.cfr is not None else ""
+    section, subsection, _ = citation.partition("(")
     start = _issue_date(args.start, "--start") if args.start is not None else None
     end = _issue_date(args.end, "--end") if args.end is not None else None
     if start and end and start > end:
@@ -138,6 +144,8 @@ def search_letters(args: Namespace) -> int:
             raise ValueError("--output must differ from the input CSV.")
 
     matches = []
+    section_matches = []
+    has_subsections = False
     total = 0
     with closing(_csv_rows(source)) as rows:
         header_line, cells = next(rows, (1, []))
@@ -157,16 +165,25 @@ def search_letters(args: Namespace) -> int:
             citations = [
                 _citation(value, f"{where} 'cfr'") for value in row["cfr"].split("|") if value.strip()
             ]
+            if subsection and not has_subsections:
+                has_subsections = any(value.startswith(section + "(") for value in citations)
             if (
                 (company and company not in _normalized(row["company"]))
                 or (category and category != (_normalized(row["category"]) or "unclassified"))
-                or (citation and not any(value == citation or value.startswith(citation + ".") for value in citations))
+                or (section and not any(_matches_citation(value, section) for value in citations))
                 or (start and (issued is None or issued < start))
                 or (end and (issued is None or issued > end))
             ):
                 continue
-            matches.append((line, row))
+            if subsection and not any(_matches_citation(value, citation) for value in citations):
+                section_matches.append((line, row))
+            else:
+                matches.append((line, row))
 
+    if subsection and not has_subsections:
+        matches = section_matches
+        unit = "section" if "." in section else "part"
+        print(f"Searched by {unit} {section}. This input has no subsection citations for that {unit}.", file=sys.stderr)
     matches.sort(key=lambda match: match[1]["letter_date"].strip(), reverse=True)
     if output:
         output.parent.mkdir(parents=True, exist_ok=True)

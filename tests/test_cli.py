@@ -8,6 +8,21 @@ import pytest
 from docai.cli import main
 
 
+def test_help_describes_search_and_lists_collector_default_paths(capsys):
+    with pytest.raises(SystemExit) as terminated:
+        main(["--help"])
+    assert terminated.value.code == 0
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert "Search FDA warning letters and export the matches." in help_text
+
+    with pytest.raises(SystemExit) as terminated:
+        main(["collect", "--help"])
+    assert terminated.value.code == 0
+    help_text = " ".join(capsys.readouterr().out.split())
+    for path in (".cache/fda", "build/source/fda_letters.jsonl", "build/source/source_manifest.json"):
+        assert f"default: {path}" in help_text
+
+
 @pytest.mark.parametrize("existing", [None, "source_manifest.json"])
 def test_build_names_missing_collector_inputs_and_how_to_supply_them(tmp_path, monkeypatch, capsys, existing):
     monkeypatch.chdir(tmp_path)

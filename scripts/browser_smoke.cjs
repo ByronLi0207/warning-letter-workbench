@@ -108,6 +108,25 @@ async function checkLetterDownloads(page, candidateRow) {
   await page.getByRole("button", { name: "Clear", exact: true }).click();
 }
 
+async function checkCfrQueries(page) {
+  const section = "1271.10";
+  const expected = records.filter(record => record.fields.cfr.value.includes(section)).map(record => record.id);
+  assert(expected.length, "The browser fixture must include 21 CFR 1271.10.");
+  const input = page.getByRole("searchbox", { name: "21 CFR citation" });
+  await input.fill("21 CFR 1,271.10");
+  const groupedIds = (await rows(page)).map(row => row.id);
+  await input.fill("21 C.F.R. § 1,271.10(a)");
+  const subsectionIds = (await rows(page)).map(row => row.id);
+  const subsectionStatus = await page.locator("#result-status").textContent();
+  assert.deepEqual({ groupedIds, subsectionIds, warned: subsectionStatus.includes("Searched by section 1271.10.") },
+    { groupedIds: expected, subsectionIds: expected, warned: true },
+    "CFR queries must normalize grouping and identify section-only matches.");
+  await input.fill("21 CFR 12,71.10");
+  assert.equal(await input.getAttribute("aria-invalid"), "true");
+  assert.match(await page.locator("#empty-state").textContent(), /Enter a 21 CFR part or section/);
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+}
+
 async function checkQueueFilters(page, reasons) {
   const fullCsv = path.join(source, "review-queue.csv");
   assert.deepEqual(fs.readFileSync(await downloadFilteredQueue(page)), fs.readFileSync(fullCsv));
@@ -199,6 +218,7 @@ async function checkQueue(page, context) {
   const details = dialog.locator('details[data-field="' + record.key + '"]');
   assert(await details.evaluate(el => el.open), "The requested field did not open directly.");
   await checkEvidence(details, record.key, record.field);
+  await checkEvidencePriority(details, (await entry.locator(".subject").textContent()).trim(), record.field);
   const sourceLink = dialog.getByRole("link", { name: "Open FDA letter" });
   assert.match(await sourceLink.getAttribute("href"), officialSource);
   await page.keyboard.press("Escape");
@@ -229,12 +249,12 @@ async function checkPrivateReview(page) {
     const expectedValue = Array.isArray(field.value) ? field.value.join(", ") : field.value;
     assert.equal(await details.locator(".field-value").textContent(), expectedValue || "No value extracted");
     if (decision === "correct") {
-      if (!await details.evaluate(element => element.open)) await details.locator("summary").click();
+      if (!await details.evaluate(element => element.open)) await details.locator(":scope > summary").click();
       assert(await details.getByText(/^Original extracted value/).isVisible());
     }
     for (const [key, label] of [["review_rationale", "Analyst rationale"], ["review_reference", "Analyst reference"]]) {
       if (field.analyst_review[key]) {
-        if (!await details.evaluate(element => element.open)) await details.locator("summary").click();
+        if (!await details.evaluate(element => element.open)) await details.locator(":scope > summary").click();
         assert(await details.getByText(label + " / " + field.analyst_review[key], { exact: true }).isVisible());
       }
     }
@@ -269,6 +289,15 @@ async function checkEvidence(details, key, field) {
   }
 }
 
+async function checkEvidencePriority(details, reason, field) {
+  assert.equal(await details.locator(".field-score").textContent(), reason,
+    "The field summary must show the routing reason without the extraction score.");
+  const score = details.getByText("Extraction confidence / " + formatPercent.format(field.confidence), { exact: true });
+  assert(await score.isHidden(), "The score must start out hidden behind Extraction details.");
+  await details.getByText("Extraction details", { exact: true }).click();
+  assert(await score.isVisible(), "Expanding Extraction details must show the score.");
+}
+
 async function checkEvidenceLink(page, { id, key }) {
   const link = new URL(indexUrl);
   link.hash = new URLSearchParams({ record: id, field: key }).toString();
@@ -281,6 +310,14 @@ async function checkEvidenceLink(page, { id, key }) {
   assert(await details.evaluate(element => element.open), "Evidence link did not expand the requested field.");
   await page.keyboard.press("Escape");
   assert(!await dialog.isVisible(), "Escape did not close the linked evidence drawer.");
+  const localPage = new URL(page.url());
+  localPage.hash = "";
+  await page.goto(localPage.href);
+  localPage.hash = link.hash;
+  await page.goto(localPage.href);
+  await page.reload();
+  assert(await dialog.isVisible() && await details.evaluate(element => element.open),
+    "Reloading the local page after adding the evidence fragment must open the requested field.");
 }
 
 async function main() {
@@ -343,6 +380,7 @@ async function main() {
     });
     assert(candidate, "The fixture must include a first-page letter with values for all four filters.");
     await checkLetterDownloads(page, candidate);
+    await checkCfrQueries(page);
     const protectedRecord = records.find(record => record.source_url.startsWith("urn:docai:source:"));
     if (protectedRecord) {
       const company = protectedRecord.fields.company.value;
