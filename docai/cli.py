@@ -13,6 +13,7 @@ from .evaluate import evaluate, format_metrics
 from .export import export_records, read_jsonl, write_json
 from .extract import DEFAULT_THRESHOLD, extract
 from .frame import manifest_window, validate_source_frame
+from .search import search_letters
 from .snapshot import FRAME
 
 SNAPSHOT = Path("data/fda_letters.jsonl")
@@ -182,6 +183,16 @@ def _parser() -> argparse.ArgumentParser:
                         help="Existing audit JSONL to validate and retain. Repeat as needed.")
     review.add_argument("--output", type=Path, required=True, help="New audit JSONL path")
     review.set_defaults(handler=_import_review)
+
+    search = commands.add_parser("search", help="Filter warning letters and export the matches")
+    search.add_argument("--input", type=Path, required=True, help="Built bundle directory or letters CSV")
+    search.add_argument("--company", default="", help="Company text to find, ignoring case")
+    search.add_argument("--cfr", help="Title 21 CFR part or section")
+    search.add_argument("--category", default="", help="Exact product category, ignoring case")
+    search.add_argument("--start", metavar="YYYY-MM-DD", help="First issue date, inclusive")
+    search.add_argument("--end", metavar="YYYY-MM-DD", help="Last issue date, inclusive")
+    search.add_argument("--output", type=Path, help="Write to a .csv or .xlsx file instead of printing a table")
+    search.set_defaults(handler=search_letters)
 
     refresh = commands.add_parser("collect", help="Collect and cache public FDA letters")
     refresh.add_argument("--start", type=date.fromisoformat, required=True, help="First issue date")

@@ -1,0 +1,164 @@
+"""Filter warning letters from the flat bundle export."""
+
+from __future__ import annotations
+
+import csv
+import re
+import tempfile
+import unicodedata
+from argparse import Namespace
+from contextlib import closing
+from datetime import date
+from itertools import chain
+from pathlib import Path
+
+from .bundle import pin_bundle
+from .export import _write_csv
+
+REQUIRED_COLUMNS = ("company", "letter_date", "category", "cfr")
+CFR_NUMBER = re.compile(r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+[a-z]?(?:-[0-9]+)?)?")
+
+
+def _normalized(value: str) -> str:
+    return unicodedata.normalize("NFKC", value).strip().casefold()
+
+
+def _citation(value: str, location: str) -> str:
+    citation = re.sub(r"^(?:21\s*)?c\.?\s*f\.?\s*r\.?\s*", "", _normalized(value))
+    citation = re.sub(r"^[\s,:]*(?:parts?|sections?|§{1,2})\s*", "", citation)
+    citation = re.sub(r"(?:\([a-z0-9]+\))+$", "", re.sub(r"\s+", "", citation))
+    if not CFR_NUMBER.fullmatch(citation):
+        raise ValueError(f"{location}: expected a 21 CFR part or section, got {value!r}.")
+    return citation.replace(",", "")
+
+
+def _issue_date(value: str, location: str) -> date:
+    try:
+        parsed = date.fromisoformat(value)
+        if parsed.isoformat() == value:
+            return parsed
+    except ValueError:
+        pass
+    raise ValueError(f"{location}: expected a valid date in YYYY-MM-DD format.")
+
+
+def _csv_rows(path: Path):
+    with path.open(encoding="utf-8-sig", newline="") as handle:
+        reader = csv.reader(handle, strict=True)
+        while True:
+            line = reader.line_num + 1
+            try:
+                cells = next(reader)
+            except StopIteration:
+                return
+            except csv.Error as error:
+                raise ValueError(f"{path.name}: line {line}: invalid CSV record ({error}).") from error
+            if cells and (len(cells) > 1 or cells[0].strip()):
+                yield line, cells
+
+
+def _headers(path: Path, line: int, cells: list[str]) -> list[str]:
+    headers = [cell.strip().casefold() for cell in cells]
+    seen = set()
+    for position, name in enumerate(headers, 1):
+        where = f"{path.name}: line {line}, column {position}"
+        if not name:
+            raise ValueError(f"{where}: column name is empty.")
+        if name in seen:
+            raise ValueError(f"{where}: duplicate column name {name!r}.")
+        seen.add(name)
+    for name in REQUIRED_COLUMNS:
+        if name not in seen:
+            raise ValueError(f"{path.name}: line {line}, column {name!r}: required column is missing.")
+    return headers
+
+
+def _table(rows: list[dict[str, str]]) -> None:
+    columns = ("letter_date", "company", "category", "cfr")
+    table = [("Issue date", "Company", "Category", "21 CFR")]
+    for row in rows:
+        table.append(tuple(
+            "".join(char if char.isprintable() else " " for char in row[key]).strip()
+            for key in columns
+        ))
+    widths = [max(map(len, column)) for column in zip(*table)]
+    for cells in table:
+        print("  ".join(cell.ljust(width) for cell, width in zip(cells, widths)).rstrip())
+
+
+def _write_xlsx(path: Path, headers: list[str], rows) -> None:
+    from xlsxwriter import Workbook
+    from xlsxwriter.exceptions import XlsxWriterException
+
+    try:
+        with Workbook(path, {"tmpdir": str(path.parent)}) as workbook:
+            sheet = workbook.add_worksheet("Letters")
+            for line, cells in enumerate(chain((headers,), rows)):
+                for column, value in enumerate(cells):
+                    status = sheet.write_string(line, column, value)
+                    if status:
+                        reason = "cell text exceeds 32,767 characters" if status == -2 else "outside XLSX limits"
+                        raise ValueError(f"XLSX row {line + 1}, column {headers[column]!r}: {reason}.")
+    except XlsxWriterException as error:
+        raise ValueError(f"Could not write XLSX: {error}") from error
+
+
+def search_letters(args: Namespace) -> int:
+    company, category = _normalized(args.company), _normalized(args.category)
+    citation = _citation(args.cfr, "--cfr") if args.cfr is not None else ""
+    start = _issue_date(args.start, "--start") if args.start is not None else None
+    end = _issue_date(args.end, "--end") if args.end is not None else None
+    if start and end and start > end:
+        raise ValueError("--start must be on or before --end.")
+
+    source = pin_bundle(args.input) / "letters.csv" if args.input.is_dir() else args.input
+    output = args.output
+    writers = {".csv": _write_csv, ".xlsx": _write_xlsx}
+    if output:
+        suffix = output.suffix.casefold()
+        if suffix not in writers:
+            raise ValueError("--output must end in .csv or .xlsx.")
+        if output.resolve() == source.resolve():
+            raise ValueError("--output must differ from the input CSV.")
+
+    matches = []
+    total = 0
+    with closing(_csv_rows(source)) as rows:
+        header_line, cells = next(rows, (1, []))
+        headers = _headers(source, header_line, cells)
+        for line, cells in rows:
+            total += 1
+            where = f"{source.name}: line {line}, column"
+            if len(cells) < len(headers):
+                raise ValueError(f"{where} {headers[len(cells)]!r}: missing field.")
+            if len(cells) > len(headers):
+                raise ValueError(f"{where} {len(headers) + 1}: unexpected field. Quote values containing commas.")
+            row = dict(zip(headers, cells))
+            raw_date = row["letter_date"].strip()
+            issued = _issue_date(raw_date, f"{where} 'letter_date'") if raw_date else None
+            citations = [
+                _citation(value, f"{where} 'cfr'") for value in row["cfr"].split("|")
+            ] if row["cfr"].strip() else []
+            if (
+                (company and company not in _normalized(row["company"]))
+                or (category and category != (_normalized(row["category"]) or "unclassified"))
+                or (citation and not any(value == citation or value.startswith(citation + ".") for value in citations))
+                or (start and (issued is None or issued < start))
+                or (end and (issued is None or issued > end))
+            ):
+                continue
+            matches.append(row)
+
+    matches.sort(key=lambda row: row["letter_date"].strip(), reverse=True)
+    if output:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".docai-search-", dir=output.parent) as temporary:
+            staged = Path(temporary) / output.name
+            writers[suffix](staged, headers, (row.values() for row in matches))
+            staged.replace(output)
+    else:
+        _table(matches)
+    print(f"Matched {len(matches)} of {total} letters.")
+    if output:
+        print(f"Wrote {output}.")
+    return 0

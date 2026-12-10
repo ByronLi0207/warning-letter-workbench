@@ -50,6 +50,27 @@ The collector reads the letters from fda.gov. It follows the site's robots polic
 
 After review, an analyst's decisions can be merged back with `docai import-review`. The steps are in [notes/runbook.md](notes/runbook.md).
 
+## Search from the command line
+
+Search a built bundle with `--input build` or pass a letters CSV directly. This example uses fictional records.
+
+```sh
+uv run docai search --input examples/warning-letters.csv --company "Cedar Inlet" \
+  --cfr "21 CFR 111.70" --category "Dietary supplements" \
+  --start 2025-01-01 --end 2025-03-31
+```
+
+```text
+Issue date  Company                      Category             21 CFR
+2025-03-20  Cedar Inlet Nutrition LLC    Dietary supplements  111.70
+2025-01-07  Cedar Inlet Nutrition, Inc.  Dietary supplements  111.70 | 111.75
+Matched 2 of 6 letters.
+```
+
+Company text matches anywhere in the name, category names match exactly, and both ignore case. Dates include both endpoints. A CFR part matches sections in that part.
+
+Add `--output matches.csv` or `--output matches.xlsx` to export all source columns for the matching letters.
+
 ## How good the extraction is
 
 Measured on 64 letters with reference labels. The labels were produced with AI assistance and checked against the source text; they have not had an independent human review.

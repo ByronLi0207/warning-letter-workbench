@@ -11,6 +11,7 @@ license = "MIT"
 dependencies = [
     "jsonschema>=4.23,<5",
     "reportlab>=4.4,<5",
+    "xlsxwriter>=3.2,<4",
 ]
 
 [project.scripts]

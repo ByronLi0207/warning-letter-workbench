@@ -523,6 +523,7 @@ source = { editable = "." }
 dependencies = [
     { name = "jsonschema" },
     { name = "reportlab" },
+    { name = "xlsxwriter" },
 ]
 
 [package.dev-dependencies]
@@ -535,10 +536,20 @@ dev = [
 requires-dist = [
     { name = "jsonschema", specifier = ">=4.23,<5" },
     { name = "reportlab", specifier = ">=4.4,<5" },
+    { name = "xlsxwriter", specifier = ">=3.2,<4" },
 ]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "pypdf", specifier = ">=6,<7" },
     { name = "pytest", specifier = ">=8.3,<10" },
+]
+
+[[package]]
+name = "xlsxwriter"
+version = "3.3.5"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/bf/48/7f8ca4313f31fd49cd2461eb7e73cf5d18689a5f723f2eba15a32eadeb95/xlsxwriter-3.3.5.tar.gz", hash = "sha256:428f41ab403564b0c4572112aa1f6ff92bbe2a4a75eb2f18e4e631b8d3645808", size = 240090, upload-time = "2026-11-29T23:54:54.866Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a8/30/c896baec721610b0c594ff3660387c21227c8fa0ed05610cae036c90447e/xlsxwriter-3.3.5-py3-none-any.whl", hash = "sha256:655bd84020f3edbff5b5b6bd188d0b9865064c999aafccdae63e44d3f9dadf7e", size = 192819, upload-time = "2026-11-29T23:54:53.393Z" },
 ]
