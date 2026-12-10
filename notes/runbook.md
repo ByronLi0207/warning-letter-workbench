@@ -1,5 +1,25 @@
 # Analyst runbook
 
+## Open the offline table
+
+The sample covers 119 of 1,875 FDA archive entries with issue dates from December 2023 through November 2026. Download the repository and open your local `docs/index.html` in a browser. The page works offline.
+
+![The letter table with filters for company, CFR citation, product category and issue date](../media/workbench.png)
+
+## What is in the build
+
+| File | Contents |
+| --- | --- |
+| `index.html` | The table above. Filter by company, CFR section, category or date. Click a company to see the evidence for each field. |
+| `letters.csv` | One row per letter, for a spreadsheet or database. |
+| `letters.jsonl` | Every field with its evidence passages, confidence and review flag. The format is in `letter.schema.json`. |
+| `review-queue.csv` | One row per flagged field, lowest confidence first. |
+| `sample-overview.pdf` | Sample coverage, monthly counts and the most cited sections. |
+
+Use Download filtered letters CSV to share the matching rows, including 21 CFR citations and any available FDA links. Download full sample CSV saves all sampled letters.
+
+To open an example citation in your local page, append `#record=0b326c0c6e679768&field=cfr` to the browser address for `docs/index.html`.
+
 ## Rebuild the bundled sample
 
 1. Install uv and use Python 3.11 or newer. Use macOS or Linux for source collection and the full test suite, both of which use POSIX file locking.
@@ -11,6 +31,89 @@
 For a repeat build from installed dependencies, run `uv run --no-sync --offline docai demo`. For a clean verification, follow `uv sync --locked` with `bash scripts/ci.sh`.
 
 Build outputs activate together. Open the dashboard through the launcher, or run the build with `--details` to find the pinned generation directory for multi-file reads. Use `--static` to create a flat directory for viewing or copying as a standalone bundle.
+
+The demo prints:
+
+```text
+Extracted 119 letters, routed 147 fields to review.
+Open build/index.html in your browser.
+```
+
+Add `--details` to `demo` or `build` to see the fixed directory for matching review files. Both commands exit with status 2 for unsupported options.
+
+## Collect letters by date
+
+Wait for `collect` to finish before running `build`.
+
+```sh
+uv run docai collect --start 2026-10-01 --end 2026-11-30 --limit 24
+uv run docai build --input build/source/fda_letters.jsonl \
+  --manifest build/source/source_manifest.json \
+  --output build/refresh --report-month 2026-11
+```
+
+The collector follows fda.gov's robots policy and waits at least 30 seconds between requests. A fresh collection of 24 letters takes about 14 minutes or longer, including the archive pages. Run the same command to resume after an interruption. Use a new `--cache` directory to fetch an updated archive.
+
+The [analyst runbook](#triage-fields) shows how to merge reviewed decisions into a private build.
+
+## Collect a list of FDA links
+
+Use a UTF-8 text file with one HTTPS FDA warning letter URL per line. Blank lines are ignored.
+Run this example with two public FDA letters from the cloned repository root.
+
+```sh
+uv run docai collect --urls examples/urls.txt
+```
+
+```text
+Collected 2 of 2 URL-list entries.
+```
+
+Add `--details` for a CSV after the summary with file, line, column, source URL, status and reason. The command exits with status 1 if any entry is invalid, failed or skipped.
+
+Successful letters go to `build/source/fda_letters.jsonl` with `build/source/source_manifest.json`. Run the `build` command above with `--output build/targets` and omit `--report-month`. Use `--input build/targets` with `search`.
+
+## Search for matching letters
+
+Search a built bundle with `--input build` or pass a letters CSV directly. This example uses fictional records.
+
+Use a UTF-8 CSV with `company`, `letter_date`, `category`, and `cfr` headers. Write dates as `YYYY-MM-DD`, separate CFR citations with `|`, and quote cells that contain commas. Leave missing values blank and keep the column separators.
+
+```sh
+uv run docai search --input examples/warning-letters.csv --company "Cedar Inlet" \
+  --cfr "21 CFR 111.70" --category "Dietary supplements" \
+  --start 2025-01-01 --end 2025-03-31
+```
+
+```text
+Issue date  Company                      Category             21 CFR
+2025-03-20  Cedar Inlet Nutrition LLC    Dietary supplements  111.70
+2025-01-07  Cedar Inlet Nutrition, Inc.  Dietary supplements  111.70 | 111.75
+Matched 2 of 6 letters.
+```
+
+Company text matches anywhere in the name, category names match exactly, and both ignore case. Dates include both endpoints. A CFR part matches sections in that part.
+
+Add `--output matches.csv` or `--output matches.xlsx` to export all source columns for the matching letters.
+
+## Check extraction scores
+
+Measured on 64 letters with reference labels. The labels were produced with AI assistance and checked against the source text; they have not had an independent human review.
+
+| Field | Precision | Recall |
+| --- | ---: | ---: |
+| Company, issue date, issuing office | 100.0% | 100.0% |
+| Product category | 92.2% | 92.2% |
+| 21 CFR citations | 100.0% | 99.6% |
+| Violation themes | 88.0% | 70.0% |
+
+The first row measures values copied from FDA metadata. The theme scores count individual labels. The complete theme set matched on 11 of 64 letters (17.2%). Every theme field goes to the review queue by default. [Evaluation method](../eval/README.md)
+
+Run evaluation after the demo:
+
+```sh
+uv run docai evaluate --source data/fda_letters.jsonl
+```
 
 ## Serve a public generation locally
 
