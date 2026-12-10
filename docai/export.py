@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+from codecs import BOM_UTF8
 from io import StringIO
 from itertools import chain
 from pathlib import Path
@@ -114,13 +115,16 @@ def read_jsonl(path: Path, *, expected_sha256: str | None = None, validate_parag
     payload = path.read_bytes()
     if expected_sha256 and hashlib.sha256(payload).hexdigest() != expected_sha256:
         raise ValueError("Source snapshot digest disagrees with its manifest.")
+    if payload.startswith(BOM_UTF8):
+        raise ValueError(f"{path.name}: line 1, column 1: Save the JSONL as UTF-8 without a byte order mark.")
     for line_number, line in enumerate(payload.decode("utf-8").split("\n"), 1):
         if not line.strip():
             continue
         try:
             row = json.loads(line)
         except json.JSONDecodeError as error:
-            raise ValueError(f"{path.name}:{line_number}: invalid JSON.") from error
+            raise ValueError(f"{path.name}: line {line_number}, column {error.colno}: {error.msg}. "
+                             "Use one JSON object per line.") from error
         if not isinstance(row, dict):
             raise ValueError(f"{path.name}:{line_number}: expected an object.")
         if validate_paragraphs and "paragraphs" in row:

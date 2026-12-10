@@ -7,6 +7,7 @@ import json
 import os
 import tempfile
 from collections.abc import Sequence
+from contextlib import closing
 from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
@@ -22,6 +23,10 @@ _DECISIONS = {"accept", "correct", "escalate"}
 
 def compile_decisions(records: list[dict], rows, *, _typed_corrections: bool = False) -> list[dict]:
     """Return validated decisions and effective values without changing predictions."""
+    return _compile_decisions(records, enumerate(rows, 2), typed_corrections=_typed_corrections)
+
+
+def _compile_decisions(records: list[dict], numbered_rows, *, typed_corrections: bool = False) -> list[dict]:
     by_id = {record["id"]: record for record in records}
     if len(by_id) != len(records):
         raise ValueError("Duplicate record ID in predictions.")
@@ -33,65 +38,71 @@ def compile_decisions(records: list[dict], rows, *, _typed_corrections: bool = F
     }
     seen = set()
     audit = []
-    for index, row in enumerate(rows, 2):
+    for line, row in numbered_rows:
+        where = f"line {line}, column"
         record_id, digest, name = (row.get(key, "").strip()
                                    for key in ("id", "source_sha256", "field"))
         key = (record_id, name)
         if key in seen:
-            raise ValueError(f"Duplicate review input at row {index}.")
+            raise ValueError(f"{where} 'field': Duplicate review input. Keep one decision per record and field.")
         seen.add(key)
-        if record_id not in by_id or digest != by_id[record_id]["source_sha256"]:
-            raise ValueError(f"Unknown record or stale source digest at review row {index}.")
+        if record_id not in by_id:
+            raise ValueError(f"{where} 'id': Unknown record. Use the queue from the matching build.")
+        if digest != by_id[record_id]["source_sha256"]:
+            raise ValueError(f"{where} 'source_sha256': The source digest is stale. Use the queue from the matching build.")
         if name not in validators:
-            raise ValueError(f"Unknown review field at row {index}.")
+            raise ValueError(f"{where} 'field': Unknown review field. Restore the field from the exported queue.")
         record = by_id[record_id]
         original = record["fields"][name]["value"]
         fingerprint = extraction_fingerprint(record, name)
         if row.get("extraction_fingerprint") != fingerprint:
-            raise ValueError(f"Missing or stale extraction fingerprint at review row {index}.")
+            raise ValueError(f"{where} 'extraction_fingerprint': Missing or stale extraction fingerprint. "
+                             "Reopen the evidence in the matching queue and record a fresh decision.")
         if "proposed_value" in row and row["proposed_value"] != str(_cell(original)):
-            raise ValueError(f"The extracted value changed at review row {index}.")
+            raise ValueError(f"{where} 'proposed_value': The extracted value changed. Restore the exported value.")
 
         decision, reviewer, timestamp = (
             row.get(column, "").strip()
             for column in ("decision", "reviewer", "reviewed_at")
         )
         correction = row.get("corrected_value", "")
-        if not _typed_corrections or isinstance(correction, str):
+        if not typed_corrections or isinstance(correction, str):
             correction = correction.strip()
         notes = {}
         for column, limit in REVIEW_NOTE_LIMITS.items():
             value = row.get(column, "")
             if not isinstance(value, str) or len(value.strip()) > limit or "\0" in value:
-                raise ValueError(f"Invalid {column} at review row {index}.")
+                raise ValueError(f"{where} {column!r}: Use at most {limit} characters and remove any NUL bytes.")
             if value := value.strip():
                 notes[column] = value
         if not any((decision, correction, reviewer, timestamp, notes)):
             continue
-        if decision not in _DECISIONS or not reviewer:
-            raise ValueError(f"A valid decision and reviewer are required at row {index}.")
+        if decision not in _DECISIONS:
+            raise ValueError(f"{where} 'decision': Enter accept, correct, or escalate.")
+        if not reviewer:
+            raise ValueError(f"{where} 'reviewer': Enter a reviewer ID.")
         try:
             reviewed_at = datetime.fromisoformat(timestamp)
         except ValueError as error:
-            raise ValueError(f"Invalid review timestamp at row {index}.") from error
+            raise ValueError(f"{where} 'reviewed_at': Enter an ISO timestamp such as 2026-10-30T15:30:00Z.") from error
         if reviewed_at.utcoffset() is None:
-            raise ValueError(f"Review timestamp needs a time zone at row {index}.")
+            raise ValueError(f"{where} 'reviewed_at': Add a time zone, such as Z for UTC.")
 
         effective = original
         if decision == "correct":
             effective = correction
-            if not _typed_corrections:
+            if not typed_corrections:
                 if correction == "null":
                     effective = None
                 elif name in {"cfr", "topics"}:
                     try:
                         effective = json.loads(correction)
                     except json.JSONDecodeError as error:
-                        raise ValueError(f"Invalid correction at row {index}. Use a JSON array.") from error
+                        raise ValueError(f"{where} 'corrected_value': Invalid correction. Use a JSON array.") from error
             if not validators[name].is_valid(effective):
-                raise ValueError(f"Invalid correction for {name} at row {index}.")
+                raise ValueError(f"{where} 'corrected_value': Invalid correction for {name}. See the runbook for allowed values.")
         elif correction:
-            raise ValueError(f"Only a correct decision may include a correction at row {index}.")
+            raise ValueError(f"{where} 'corrected_value': Leave this blank for accept or escalate decisions.")
         audit.append({
             "id": record_id,
             "source_sha256": digest,
@@ -149,14 +160,40 @@ def apply_review(records: list[dict], ledger: list[dict]) -> tuple[list[dict], d
 
 def _read_decision_csv(path: Path):
     with path.open(encoding="utf-8-sig", newline="") as handle:
-        reader = csv.DictReader(handle)
-        fieldnames = reader.fieldnames or []
-        if len(set(fieldnames)) != len(fieldnames) or not _REQUIRED_COLUMNS <= set(fieldnames):
-            raise ValueError("Decision CSV must have unique columns and all review metadata.")
-        rows = list(reader)
-    if any(None in row or any(value is None for value in row.values()) for row in rows):
-        raise ValueError("Decision CSV contains a row with an unexpected column count.")
-    return rows
+        reader = csv.reader(handle, strict=True)
+        fieldnames = None
+        while True:
+            line = reader.line_num + 1
+            try:
+                cells = next(reader)
+            except StopIteration:
+                if fieldnames is None:
+                    raise ValueError("Decision CSV is empty. Start with an exported review queue.")
+                return
+            except UnicodeDecodeError as error:
+                raise ValueError("Save the decision CSV with UTF-8 encoding and try again.") from error
+            except csv.Error as error:
+                raise ValueError(f"line {line}: Malformed CSV record ({error}). Check quotes and commas.") from error
+
+            if not any(cell.strip() for cell in cells):
+                continue
+            if fieldnames is None:
+                fieldnames = cells
+                seen = set()
+                for column, name in enumerate(fieldnames, 1):
+                    if not name or name in seen:
+                        raise ValueError(f"line {line}, column {column}: Restore the unique header from the exported queue.")
+                    seen.add(name)
+                if missing := sorted(_REQUIRED_COLUMNS - seen):
+                    raise ValueError(f"line {line}, column {missing[0]!r}: Restore the missing header from the exported queue.")
+                continue
+            if len(cells) < len(fieldnames):
+                raise ValueError(f"line {line}, column {fieldnames[len(cells)]!r}: Missing cell. "
+                                 "Keep a cell for every header, even if it is blank.")
+            if len(cells) > len(fieldnames):
+                raise ValueError(f"line {line}, column {len(fieldnames) + 1}: Unexpected cell. "
+                                 "Quote text containing commas.")
+            yield line, dict(zip(fieldnames, cells))
 
 
 def import_decisions(
@@ -170,8 +207,11 @@ def import_decisions(
     for is_prior, paths in ((True, prior_audits), (False, batches)):
         for path in paths:
             try:
-                rows = (_validate_ledger(records, read_jsonl(path)) if is_prior
-                        else compile_decisions(records, _read_decision_csv(path)))
+                if is_prior:
+                    rows = _validate_ledger(records, read_jsonl(path))
+                else:
+                    with closing(_read_decision_csv(path)) as decisions_with_lines:
+                        rows = _compile_decisions(records, decisions_with_lines)
             except (KeyError, TypeError, ValueError) as error:
                 raise ValueError(f"{path.name}: {error}") from error
             if not is_prior:

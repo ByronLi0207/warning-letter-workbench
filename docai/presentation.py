@@ -63,7 +63,7 @@ def _count(count, noun):
 
 def _month_title(iso_month):
     year, month = map(int, iso_month.split("-"))
-    return f"{MONTH_LABELS[month - 1]} {year}"
+    return f"{MONTH_LABELS[month - 1]} {year:04d}"
 
 
 def _month_range(start, end):
@@ -86,10 +86,13 @@ def summarize_period(records, manifest, *, report_month=None):
 
     monthly = Counter(value.isoformat()[:7] for value in dates)
     months = [(month, monthly[month]) for month in _month_range(start, end)] if start and end else []
+    yearly = Counter()
+    for month, count in months:
+        yearly[month[:4]] += count
     years = [
         (
-            str(year),
-            sum(count for month, count in months if month[:4] == str(year)),
+            f"{year:04d}",
+            yearly[f"{year:04d}"],
             start <= date(year, 1, 1) and end >= date(year, 12, 31),
         )
         for year in range(start.year, end.year + 1)

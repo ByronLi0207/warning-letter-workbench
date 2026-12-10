@@ -7,6 +7,7 @@ import re
 import tempfile
 import unicodedata
 from argparse import Namespace
+from collections.abc import Iterable
 from contextlib import closing
 from datetime import date
 from itertools import chain
@@ -17,6 +18,7 @@ from .export import _write_csv
 
 REQUIRED_COLUMNS = ("company", "letter_date", "category", "cfr")
 CFR_NUMBER = re.compile(r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+[a-z]?(?:-[0-9]+)?)?")
+INVALID_UTF8 = re.compile(r"[\udc80-\udcff]")
 
 
 def _normalized(value: str) -> str:
@@ -28,7 +30,7 @@ def _citation(value: str, location: str) -> str:
     citation = re.sub(r"^[\s,:]*(?:parts?|sections?|§{1,2})\s*", "", citation)
     citation = re.sub(r"(?:\([a-z0-9]+\))+$", "", re.sub(r"\s+", "", citation))
     if not CFR_NUMBER.fullmatch(citation):
-        raise ValueError(f"{location}: expected a 21 CFR part or section, got {value!r}.")
+        raise ValueError(f"{location}: expected a 21 CFR part or section such as 1271.10, got {value!r}.")
     return citation.replace(",", "")
 
 
@@ -43,7 +45,8 @@ def _issue_date(value: str, location: str) -> date:
 
 
 def _csv_rows(path: Path):
-    with path.open(encoding="utf-8-sig", newline="") as handle:
+    # Keep undecodable bytes in their cells so errors can identify the CSV record.
+    with path.open(encoding="utf-8-sig", errors="surrogateescape", newline="") as handle:
         reader = csv.reader(handle, strict=True)
         while True:
             line = reader.line_num + 1
@@ -52,7 +55,15 @@ def _csv_rows(path: Path):
             except StopIteration:
                 return
             except csv.Error as error:
-                raise ValueError(f"{path.name}: line {line}: invalid CSV record ({error}).") from error
+                repair = (
+                    "Shorten the field before retrying."
+                    if "field larger than field limit" in str(error)
+                    else "Check for unclosed quotes and double any quotes inside quoted fields."
+                )
+                raise ValueError(f"{path.name}: line {line}: invalid CSV record ({error}). {repair}") from error
+            for column, cell in enumerate(cells, 1):
+                if not cell.isascii() and INVALID_UTF8.search(cell):
+                    raise ValueError(f"{path.name}: line {line}, column {column}: save the CSV as UTF-8.")
             if cells and (len(cells) > 1 or cells[0].strip()):
                 yield line, cells
 
@@ -63,17 +74,19 @@ def _headers(path: Path, line: int, cells: list[str]) -> list[str]:
     for position, name in enumerate(headers, 1):
         where = f"{path.name}: line {line}, column {position}"
         if not name:
-            raise ValueError(f"{where}: column name is empty.")
+            raise ValueError(f"{where}: column name is empty. Add a name or remove the column.")
         if name in seen:
-            raise ValueError(f"{where}: duplicate column name {name!r}.")
+            raise ValueError(f"{where}: duplicate column name {name!r}. Give each column a unique name.")
         seen.add(name)
     for name in REQUIRED_COLUMNS:
         if name not in seen:
-            raise ValueError(f"{path.name}: line {line}, column {name!r}: required column is missing.")
+            raise ValueError(
+                f"{path.name}: line {line}, column {name!r}: required column is missing. Add it to the header."
+            )
     return headers
 
 
-def _table(rows: list[dict[str, str]]) -> None:
+def _table(rows: Iterable[dict[str, str]]) -> None:
     columns = ("letter_date", "company", "category", "cfr")
     table = [("Issue date", "Company", "Category", "21 CFR")]
     for row in rows:
@@ -86,19 +99,23 @@ def _table(rows: list[dict[str, str]]) -> None:
         print("  ".join(cell.ljust(width) for cell, width in zip(cells, widths)).rstrip())
 
 
-def _write_xlsx(path: Path, headers: list[str], rows) -> None:
+def _write_xlsx(path: Path, source: Path, header_line: int, headers: list[str], matches) -> None:
     from xlsxwriter import Workbook
     from xlsxwriter.exceptions import XlsxWriterException
 
     try:
-        with Workbook(path, {"tmpdir": str(path.parent)}) as workbook:
+        with Workbook(path, {"tmpdir": str(path.parent), "constant_memory": True}) as workbook:
             sheet = workbook.add_worksheet("Letters")
-            for line, cells in enumerate(chain((headers,), rows)):
+            rows = chain(((header_line, headers),), ((line, row.values()) for line, row in matches))
+            for index, (line, cells) in enumerate(rows):
                 for column, value in enumerate(cells):
-                    status = sheet.write_string(line, column, value)
+                    status = sheet.write_string(index, column, value)
                     if status:
                         reason = "cell text exceeds 32,767 characters" if status == -2 else "outside XLSX limits"
-                        raise ValueError(f"XLSX row {line + 1}, column {headers[column]!r}: {reason}.")
+                        raise ValueError(
+                            f"{source.name}: line {line}, column {headers[column]!r}: {reason}. "
+                            "Shorten the input or export to CSV."
+                        )
     except XlsxWriterException as error:
         raise ValueError(f"Could not write XLSX: {error}") from error
 
@@ -113,10 +130,9 @@ def search_letters(args: Namespace) -> int:
 
     source = pin_bundle(args.input) / "letters.csv" if args.input.is_dir() else args.input
     output = args.output
-    writers = {".csv": _write_csv, ".xlsx": _write_xlsx}
     if output:
         suffix = output.suffix.casefold()
-        if suffix not in writers:
+        if suffix not in (".csv", ".xlsx"):
             raise ValueError("--output must end in .csv or .xlsx.")
         if output.resolve() == source.resolve():
             raise ValueError("--output must differ from the input CSV.")
@@ -127,18 +143,20 @@ def search_letters(args: Namespace) -> int:
         header_line, cells = next(rows, (1, []))
         headers = _headers(source, header_line, cells)
         for line, cells in rows:
+            if not any(cell.strip() for cell in cells):
+                continue
             total += 1
             where = f"{source.name}: line {line}, column"
             if len(cells) < len(headers):
-                raise ValueError(f"{where} {headers[len(cells)]!r}: missing field.")
+                raise ValueError(f"{where} {headers[len(cells)]!r}: missing field. Use an empty cell for a missing value.")
             if len(cells) > len(headers):
                 raise ValueError(f"{where} {len(headers) + 1}: unexpected field. Quote values containing commas.")
             row = dict(zip(headers, cells))
             raw_date = row["letter_date"].strip()
             issued = _issue_date(raw_date, f"{where} 'letter_date'") if raw_date else None
             citations = [
-                _citation(value, f"{where} 'cfr'") for value in row["cfr"].split("|")
-            ] if row["cfr"].strip() else []
+                _citation(value, f"{where} 'cfr'") for value in row["cfr"].split("|") if value.strip()
+            ]
             if (
                 (company and company not in _normalized(row["company"]))
                 or (category and category != (_normalized(row["category"]) or "unclassified"))
@@ -147,17 +165,20 @@ def search_letters(args: Namespace) -> int:
                 or (end and (issued is None or issued > end))
             ):
                 continue
-            matches.append(row)
+            matches.append((line, row))
 
-    matches.sort(key=lambda row: row["letter_date"].strip(), reverse=True)
+    matches.sort(key=lambda match: match[1]["letter_date"].strip(), reverse=True)
     if output:
         output.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix=".docai-search-", dir=output.parent) as temporary:
             staged = Path(temporary) / output.name
-            writers[suffix](staged, headers, (row.values() for row in matches))
+            if suffix == ".xlsx":
+                _write_xlsx(staged, source, header_line, headers, matches)
+            else:
+                _write_csv(staged, headers, (row.values() for _, row in matches))
             staged.replace(output)
     else:
-        _table(matches)
+        _table(row for _, row in matches)
     print(f"Matched {len(matches)} of {total} letters.")
     if output:
         print(f"Wrote {output}.")

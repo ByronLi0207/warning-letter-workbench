@@ -19,12 +19,24 @@ from .snapshot import FRAME
 SNAPSHOT = Path("data/fda_letters.jsonl")
 MANIFEST = Path("data/source_manifest.json")
 GOLD = Path("eval/gold.jsonl")
+COLLECTED_SNAPSHOT = Path("build/source/fda_letters.jsonl")
+COLLECTED_MANIFEST = Path("build/source/source_manifest.json")
 
 
 def _build(args: argparse.Namespace) -> int:
     from .bundle import publish_bundle
     from .presentation import render_dashboard, render_report
     from .snapshot import pin_inputs
+
+    if (args.input.absolute() == COLLECTED_SNAPSHOT.absolute()
+            and args.manifest.absolute() == COLLECTED_MANIFEST.absolute()):
+        missing = [str(path) for path in (args.input, args.manifest) if not path.exists()]
+        if missing:
+            raise ValueError(
+                f"Could not find {', '.join(missing)}. "
+                "Run 'uv run docai collect' with --start and --end first, or point --input and --manifest "
+                "to an existing snapshot and its matching manifest."
+            )
 
     source_path, manifest_path = pin_inputs(args.input, args.manifest)
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -200,8 +212,8 @@ def _parser() -> argparse.ArgumentParser:
     refresh.add_argument("--cache", type=Path, default=Path(".cache/fda"))
     refresh.add_argument("--pacing-dir", type=Path, help="Shared project-local FDA host pacing directory")
     refresh.add_argument("--reviewed-names", type=Path, help="Private reviewed-name configuration JSON")
-    refresh.add_argument("--output", type=Path, default=Path("build/source/fda_letters.jsonl"))
-    refresh.add_argument("--manifest", type=Path, default=Path("build/source/source_manifest.json"))
+    refresh.add_argument("--output", type=Path, default=COLLECTED_SNAPSHOT)
+    refresh.add_argument("--manifest", type=Path, default=COLLECTED_MANIFEST)
     refresh.add_argument("--limit", type=int, default=120, help="Maximum letter targets")
     refresh.set_defaults(handler=_collect)
     return parser

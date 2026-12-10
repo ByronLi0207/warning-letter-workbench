@@ -127,14 +127,13 @@ def test_search_xlsx_preserves_ids_citations_and_formula_like_text(tmp_path):
     namespace = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
     with ZipFile(destination) as workbook:
         sheet = ElementTree.fromstring(workbook.read("xl/worksheets/sheet1.xml"))
-        strings = ElementTree.fromstring(workbook.read("xl/sharedStrings.xml"))
+        assert "xl/sharedStrings.xml" not in workbook.namelist()
     for address, expected in {"A2": "0001", "B2": "=A1", "E2": "1271.10"}.items():
         cell = sheet.find(f".//s:c[@r='{address}']", namespace)
         assert cell is not None
-        assert cell.attrib["t"] == "s"
+        assert cell.attrib["t"] == "inlineStr"
         assert cell.find("s:f", namespace) is None
-        index = int(cell.findtext("s:v", namespaces=namespace))
-        assert strings[index].findtext("s:t", namespaces=namespace) == expected
+        assert cell.findtext("s:is/s:t", namespaces=namespace) == expected
 
 
 def test_search_csv_escapes_formula_like_text(tmp_path):
@@ -161,3 +160,95 @@ def test_search_cannot_replace_its_input_through_a_link(tmp_path):
     assert terminated.value.code == 1
     assert link.is_symlink()
     assert source.read_bytes() == contents
+
+
+def test_search_skips_blank_spreadsheet_rows(tmp_path, capsys):
+    source = tmp_path / "letters.csv"
+    source.write_bytes(
+        b"\xef\xbb\xbf COMPANY ,LETTER_DATE,Category,CfR,Review Notes\r\n"
+        b'"Cedar Inlet Tissue, LLC",2026-11-01,Biologics,"1,271.10",\r\n'
+        b"\r\n"
+        b",, , ,\r\n"
+        b"Cedar Inlet West,,,,Follow up\r\n"
+    )
+    destination = tmp_path / "matches.csv"
+
+    assert main(["search", "--input", str(source), "--output", str(destination)]) == 0
+
+    with destination.open(newline="") as handle:
+        assert [(row["company"], row["review notes"]) for row in csv.DictReader(handle)] == [
+            ("Cedar Inlet Tissue, LLC", ""),
+            ("Cedar Inlet West", "Follow up"),
+        ]
+    assert "Matched 2 of 2 letters." in capsys.readouterr().out
+
+
+def test_search_ignores_blank_citation_list_items_and_keeps_original_cell(tmp_path, capsys):
+    source = tmp_path / "letters.csv"
+    source.write_text(
+        'company,letter_date,category,cfr\n'
+        'Cedar Inlet Tissue,,Biologics,"21 CFR § 1,271.10(a) | | "\n'
+    )
+    destination = tmp_path / "matches.csv"
+
+    assert main([
+        "search", "--input", str(source), "--cfr", "1271.10", "--output", str(destination),
+    ]) == 0
+
+    with destination.open(newline="") as handle:
+        assert next(csv.DictReader(handle))["cfr"] == "21 CFR § 1,271.10(a) | | "
+    assert "Matched 1 of 1 letters." in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("record", "location", "repair"),
+    [
+        (
+            b"Cedar\x96Inlet,2026-01-01,Drugs,1271.10\n",
+            "line 3, column 1",
+            "save the CSV as UTF-8",
+        ),
+        (
+            b'"Cedar Inlet,2026-01-01,Drugs,1271.10\n',
+            "line 3",
+            "Check for unclosed quotes",
+        ),
+        (
+            b"Cedar Inlet,2026-01-01,Drugs\n",
+            "line 3, column 'cfr'",
+            "Use an empty cell for a missing value",
+        ),
+    ],
+)
+def test_search_input_error_names_the_record_and_suggests_a_repair(tmp_path, capsys, record, location, repair):
+    source = tmp_path / "letters.csv"
+    source.write_bytes(b"company,letter_date,category,cfr\n\n" + record)
+
+    with pytest.raises(SystemExit) as terminated:
+        main(["search", "--input", str(source)])
+
+    assert terminated.value.code == 1
+    error = capsys.readouterr().err
+    assert f"letters.csv: {location}:" in error
+    assert repair in error
+
+
+def test_search_xlsx_limit_reports_the_source_line_after_sorting(tmp_path, capsys):
+    source = tmp_path / "letters.csv"
+    source.write_text(
+        "company,letter_date,category,cfr,notes\n"
+        f"Cedar Inlet Old,0001-01-01,Drugs,0,{'x' * 32768}\n"
+        "\n"
+        "Cedar Inlet New,9999-12-31,Drugs,1271.10,Follow up\n"
+    )
+    destination = tmp_path / "matches.xlsx"
+    destination.write_bytes(b"previous export\n")
+
+    with pytest.raises(SystemExit) as terminated:
+        main(["search", "--input", str(source), "--output", str(destination)])
+
+    assert terminated.value.code == 1
+    error = capsys.readouterr().err
+    assert "letters.csv: line 2, column 'notes':" in error
+    assert "32,767" in error and "export to CSV" in error
+    assert destination.read_bytes() == b"previous export\n"

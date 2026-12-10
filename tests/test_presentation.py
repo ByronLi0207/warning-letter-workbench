@@ -59,6 +59,20 @@ def test_trends_preserve_empty_months_and_partial_snapshot_edges(archive):
     assert summary["years"] == [("2024", 1, False), ("2025", 3, False)]
 
 
+def test_trends_count_the_earliest_iso_year_in_monthly_and_annual_totals(tmp_path):
+    records = [letter("one", "0001-01-01", "Dietary supplements", [])]
+    manifest = {"start_date": "0001-01-01", "end_date": "0001-01-01"}
+    summary = summarize_period(records, manifest)
+
+    assert summary["months"] == [("0001-01", 1)]
+    assert summary["years"] == [("0001", 1, False)]
+    assert summary["supplement_years"] == {"0001": (1, 0)}
+
+    report = tmp_path / "trend-report.pdf"
+    render_report(records, manifest, report)
+    assert "Jan 0001" in PdfReader(report).pages[0].extract_text()
+
+
 def test_trends_count_distinct_letters_and_retain_review_denominators(archive):
     records, manifest = archive
     summary = summarize_period(records, manifest, report_month="2025-01")

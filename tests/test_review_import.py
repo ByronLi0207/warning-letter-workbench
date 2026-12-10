@@ -119,6 +119,44 @@ def test_cli_import_publishes_audit_without_overwriting_prior_output(tmp_path):
     assert target.read_text() == archived
 
 
+@pytest.mark.parametrize("malformed", ["blank", "short", "timestamp", "quoting"])
+def test_cli_review_csv_uses_physical_lines_and_guides_repairs(tmp_path, capsys, malformed):
+    record = prediction()
+    predictions = tmp_path / "predictions.jsonl"
+    predictions.write_text(json.dumps(record) + "\n")
+    decisions = tmp_path / "decisions.csv"
+    first = decision(record, review_rationale="Read the evidence.\r\nKeep this in the audit.")
+    second = decision(record, field="topics", decision="escalate", corrected_value="", review_rationale="")
+    if malformed == "timestamp":
+        second["reviewed_at"] = "2/5/25 05:10"
+    with decisions.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(first)
+        writer.writerow(first.values())
+        writer.writerow([""] * len(first))
+        if malformed == "quoting":
+            handle.write('"unclosed\r\n')
+        else:
+            values = list(second.values())
+            writer.writerow(values[:-1] if malformed == "short" else values)
+    output = tmp_path / "audit.jsonl"
+    args = ["import-review", "--predictions", str(predictions), "--decisions", str(decisions),
+            "--output", str(output)]
+    if malformed == "blank":
+        assert main(args) == 0
+        assert len(output.read_text().splitlines()) == 2
+        return
+
+    with pytest.raises(SystemExit) as error:
+        main(args)
+    assert error.value.code == 1
+    message = capsys.readouterr().err
+    assert "decisions.csv: line 5" in message
+    assert {"short": "column 'review_rationale'", "timestamp": "column 'reviewed_at'",
+            "quoting": "quote"}[malformed] in message
+    assert not output.exists()
+
+
 def test_cli_merges_review_batches_and_prior_audit_idempotently(tmp_path):
     record = prediction()
     predictions = tmp_path / "pinned-letters.jsonl"

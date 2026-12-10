@@ -7,6 +7,40 @@ import pytest
 from docai.cli import main
 
 
+@pytest.mark.parametrize("existing", [None, "source_manifest.json"])
+def test_build_names_missing_collector_inputs_and_how_to_supply_them(tmp_path, monkeypatch, capsys, existing):
+    monkeypatch.chdir(tmp_path)
+    collected = tmp_path / "build" / "source"
+    if existing is not None:
+        collected.mkdir(parents=True)
+        (collected / existing).write_text("{}")
+
+    with pytest.raises(SystemExit) as terminated:
+        main([
+            "build", "--input", "build/source/fda_letters.jsonl",
+            "--manifest", "build/source/source_manifest.json", "--output", "build/refresh",
+        ])
+
+    error = capsys.readouterr().err
+    assert terminated.value.code == 1
+    assert "build/source/fda_letters.jsonl" in error
+    assert ("build/source/source_manifest.json" in error) == (existing is None)
+    assert "docai collect" in error
+    assert "--input" in error and "--manifest" in error
+    assert not (tmp_path / "build" / "refresh").exists()
+
+
+def test_build_keeps_custom_missing_path_diagnostic(tmp_path, capsys):
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text("{}")
+    with pytest.raises(SystemExit) as terminated:
+        main(["build", "--input", str(tmp_path / "missing.jsonl"), "--manifest", str(manifest)])
+    error = capsys.readouterr().err
+    assert terminated.value.code == 1
+    assert "missing.jsonl" in error
+    assert "docai collect" not in error
+
+
 def test_baseline_build_drops_optional_status_from_reused_manifest(tmp_path):
     source = tmp_path / "source.jsonl"
     source.write_text(json.dumps({
@@ -75,6 +109,25 @@ def test_build_rejects_a_changed_snapshot(tmp_path, capsys):
         main(["build", "--input", str(source), "--manifest", str(manifest)])
     assert terminated.value.code == 1
     assert "snapshot digest disagrees" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("contents", "location", "repair"), [
+    (b"\xef\xbb\xbf{}\r\n", "line 1, column 1", "without a byte order mark"),
+    (b'\r\n{"source_url":}\r\n', "line 2, column 15", "one JSON object per line"),
+])
+def test_build_explains_bad_jsonl_at_the_source_location(tmp_path, capsys, contents, location, repair):
+    source = tmp_path / "source.jsonl"
+    source.write_bytes(contents)
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text("{}")
+    output = tmp_path / "output"
+    with pytest.raises(SystemExit) as terminated:
+        main(["build", "--input", str(source), "--manifest", str(manifest), "--output", str(output)])
+    assert terminated.value.code == 1
+    message = capsys.readouterr().err
+    assert f"source.jsonl: {location}" in message
+    assert repair in message
+    assert not output.exists()
 
 
 @pytest.mark.parametrize("paragraphs", ["21 CFR 117.35", ["A passage", 3], None])

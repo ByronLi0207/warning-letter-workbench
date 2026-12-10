@@ -4,7 +4,7 @@ Turns public FDA warning letters into a searchable table. For each letter it ext
 
 ![The letter table with filters for company, CFR citation, product category and issue date](media/workbench.png)
 
-The repository includes a sample of 119 letters issued between December 2023 and November 2026, already built in `docs/`. Download the repository and open `docs/index.html` in a browser to use it. Nothing needs to be installed for that.
+The repository includes a build of 119 sampled letters from a December 2023 through November 2026 archive window. Download the repository and open `docs/index.html` in a browser. The page works offline.
 
 ## What is in the build
 
@@ -16,19 +16,21 @@ The repository includes a sample of 119 letters issued between December 2023 and
 | `review-queue.csv` | One row per flagged field, lowest confidence first. |
 | `trend-report.pdf` | Monthly counts and the most cited sections. |
 
-Clicking a company shows where each value came from. In a local copy, this link opens one flagged citation field: [Inspect citation evidence](docs/index.html#record=0b326c0c6e679768&field=cfr)
+Clicking a company shows where each value came from. In a local copy, [Inspect citation evidence](docs/index.html#record=0b326c0c6e679768&field=cfr) opens a flagged citation field.
 
 ![The evidence panel for one letter, showing a flagged 21 CFR field and the passage behind it](media/workbench-evidence.png)
 
 ## Rebuild the sample
 
-Needs [uv](https://docs.astral.sh/uv/) on macOS or Linux.
+Use Git and [uv](https://docs.astral.sh/uv/) on macOS or Linux. Run all commands from the cloned repository after `cd`.
 
 ```sh
 git clone https://github.com/ByronLi0207/warning-letter-workbench.git
 cd warning-letter-workbench
 uv run docai demo
 ```
+
+The build starts with these two lines. It then prints the fixed bundle path and evaluation results.
 
 ```text
 Extracted 119 letters, routed 147 fields to review.
@@ -39,6 +41,8 @@ Then open `build/index.html`.
 
 ## Collect other letters
 
+Wait for `collect` to finish before running `build`.
+
 ```sh
 uv run docai collect --start 2026-10-01 --end 2026-11-30 --limit 24
 uv run docai build --input build/source/fda_letters.jsonl \
@@ -46,13 +50,15 @@ uv run docai build --input build/source/fda_letters.jsonl \
   --output build/refresh --report-month 2026-11
 ```
 
-The collector reads the letters from fda.gov. It follows the site's robots policy and waits 30 seconds between requests, so even a few letters take several minutes. If it is interrupted, run the same command again and it continues from its cache.
+The collector follows fda.gov's robots policy and waits at least 30 seconds between requests. A fresh collection of 24 letters takes about 14 minutes or longer, including the archive pages. Run the same command to resume after an interruption. Use a new `--cache` directory to fetch an updated archive.
 
-After review, an analyst's decisions can be merged back with `docai import-review`. The steps are in [notes/runbook.md](notes/runbook.md).
+The [analyst runbook](notes/runbook.md) shows how to merge reviewed decisions into a private build.
 
 ## Search from the command line
 
 Search a built bundle with `--input build` or pass a letters CSV directly. This example uses fictional records.
+
+Use a UTF-8 CSV with `company`, `letter_date`, `category`, and `cfr` headers. Write dates as `YYYY-MM-DD`, separate CFR citations with `|`, and quote cells that contain commas. Leave missing values blank and keep the column separators.
 
 ```sh
 uv run docai search --input examples/warning-letters.csv --company "Cedar Inlet" \
