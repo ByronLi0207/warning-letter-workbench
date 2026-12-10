@@ -67,6 +67,35 @@ An interruption or a host-wide block leaves the previous complete snapshot activ
 
 The sample overview uses the most recent complete month with sampled letters. The full chart includes every month in the observation window. Pass `--report-month YYYY-MM` to select another month in that window.
 
+## Prepare a saved FDA list
+
+Use `posted-list` to turn saved FDA listing pages into a UTF-8 CSV for `posted`. Repeat `--input` for each page in the date range. Both posting dates are included. The CSV puts the newest date first and keeps the warning, response, and closeout link addresses. Optional columns with no values are left out. The terminal shows the date range and row count once.
+
+If you need to download the list, open the [FDA Warning Letters list](https://www.fda.gov/inspections-compliance-enforcement-and-criminal-investigations/compliance-actions-and-activities/warning-letters) with the browser developer tools open to Network. Sort by Posted Date with the newest first. Find the `/datatables/views/ajax` request. Use Copy response and save it as a plain `.json` file. Save each page through the first page with a date older than the start date, or through the last page if all dates are newer.
+
+The [example page](../examples/fda-list-example.json) contains five fictional rows, including letters just before and after the requested week. Run these commands from the repository root.
+
+```sh
+uv run docai posted-list --input examples/fda-list-example.json \
+  --start 2026-12-02 --end 2026-12-08 --output build/posted-list.csv
+uv run docai posted --input build/posted-list.csv \
+  --start 2026-12-02 --end 2026-12-08 --subject "Medical Device" --output build/device-week.xlsx
+```
+
+```text
+Saved 3 letters posted from 2026-12-02 through 2026-12-08 (5 input rows across 1 file).
+Wrote build/posted-list.csv.
+Selected 2 of 3 letters posted from 2026-12-02 through 2026-12-08 (3 input rows).
+Wrote build/device-week.xlsx.
+```
+
+The workbook lists the December 2–8 posting window and the `Medical Device` subject filter on its Notes sheet. Lag counts calendar days from issue to posting.
+
+| Company | Posted date | Lag (days) | Links |
+| --- | --- | ---: | --- |
+| Example Linden Device Lab | 2026-12-08 | 42 | [Letter](https://example.org/letters/910001), [Response](https://example.org/responses/910001) |
+| Example Wren Device Lab | 2026-12-02 | 2 | [Letter](https://example.org/letters/910003), [Closeout](https://example.org/closeouts/910003) |
+
 ## Make a posting-date handoff
 
 Save the rows from the [FDA Warning Letters list](https://www.fda.gov/inspections-compliance-enforcement-and-criminal-investigations/compliance-actions-and-activities/warning-letters) as a UTF-8 CSV. Include every row in the period you want to cover. Use `Posted Date`, `Letter Issue Date`, `Company Name`, `Issuing Office`, `Subject`, `Response Letter`, `Closeout Letter`, and `Warning Letter URL` as headers. The command accepts case and spacing differences and headers such as `posted_date`, `letter_date`, and `source_url`.

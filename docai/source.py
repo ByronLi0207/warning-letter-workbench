@@ -22,8 +22,6 @@ from urllib.parse import urlencode, urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from urllib.robotparser import RobotFileParser
 
-import fcntl
-
 from .frame import ACQUISITION_SEED, HISTORICAL_ACQUISITION_ORDER, PUBLIC_ACQUISITION_ORDER, select_sample
 from .privacy import (
     OMITTED_RECIPIENT, PREVIOUS_SOURCE_MAP, PRIVACY_POLICY, PRIVATE_SOURCE_MAP, PROTECTED_DIGEST_METHOD,
@@ -191,6 +189,51 @@ def parse_archive_page(payload: bytes) -> tuple[list[dict], int, int]:
             'subject': _html_cell(cells[4]),
         })
     return rows, int(response['recordsFiltered']), len(items)
+
+
+def read_saved_archive_page(path: Path) -> Iterable[tuple[int, dict[str, str]]]:
+    """Read a saved FDA listing response and keep its evidence link addresses."""
+    repair = 'Save the FDA table response again as UTF-8 JSON.'
+    try:
+        response = json.loads(path.read_text(encoding='utf-8-sig'))
+    except json.JSONDecodeError as error:
+        raise ValueError(f'{path.name}: line {error.lineno}, column {error.colno}: invalid JSON. {repair}') from error
+    except UnicodeDecodeError as error:
+        prefix = error.object[:error.start]
+        line = prefix.count(b'\n') + 1
+        column = len(prefix.rsplit(b'\n', 1)[-1].decode('utf-8')) + 1
+        raise ValueError(f'{path.name}: line {line}, column {column}: invalid UTF-8. {repair}') from error
+    if not isinstance(response, dict) or not isinstance(response.get('data'), list):
+        raise ValueError(f"{path.name}: line 1, column 'data': expected the FDA list of rows. {repair}")
+
+    columns = ('Posted Date', 'Letter Issue Date', 'Company Name', 'Issuing Office', 'Subject',
+               'Response Letter URL', 'Closeout Letter URL')
+    for line, cells in enumerate(response['data'], 1):
+        where = f'{path.name}: data row {line}, column'
+        if not isinstance(cells, list):
+            raise ValueError(f"{where} 'Posted Date': expected a list of cells. {repair}")
+        if all(cell is None or isinstance(cell, str) and not cell.strip() for cell in cells):
+            continue
+        if len(cells) < len(columns):
+            raise ValueError(f'{where} {columns[len(cells)]!r}: missing field. {repair}')
+        row = {}
+        for label, cell in zip(columns, cells):
+            if cell is None:
+                cell = ''
+            if not isinstance(cell, str):
+                raise ValueError(f'{where} {label!r}: expected text or an empty cell. {repair}')
+            text = ' '.join(unescape(_TAG.sub(' ', cell)).split())
+            if label in ('Posted Date', 'Letter Issue Date'):
+                stamp = _DATE.search(cell)
+                row[label] = stamp[1] if stamp else text
+            elif label == 'Company Name':
+                link = _LINK.search(cell)
+                row[label] = text
+                row['Warning Letter URL'] = unescape(link[1]).strip() if link else ''
+            else:
+                link = _LINK.search(cell) if label.endswith(' URL') else None
+                row[label] = unescape(link[1]).strip() if link else text
+        yield line, row
 
 
 class _LetterHTML(HTMLParser):
@@ -507,6 +550,8 @@ class FDAClient:
         return ORIGIN + path.rstrip('/')
 
     def _get(self, url: str, *, letter_only: bool = False) -> tuple[bytes, str]:
+        import fcntl
+
         if not _is_origin(url):
             raise CrawlPolicyError(f'Outside FDA origin: {url}')
         with self._lock.open('a') as lock_file:

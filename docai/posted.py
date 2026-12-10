@@ -1,4 +1,4 @@
-"""Make a weekly handoff from an FDA warning letter list exported to CSV."""
+"""Prepare a saved FDA list and make a weekly posting-date handoff."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 from .export import _write_csv
 from .search import _csv_rows, _normalized, _write_xlsx
+from .source import ORIGIN, read_saved_archive_page
 
 
 INPUT_COLUMNS = {
@@ -24,6 +25,7 @@ INPUT_COLUMNS = {
     "Response Letter URL": ("response letter", "response url"),
     "Closeout Letter URL": ("closeout letter", "closeout url"),
 }
+REQUIRED_COLUMNS = ("Posted Date", "Company Name", "Warning Letter URL")
 LINK_COLUMNS = ("Warning Letter URL", "Response Letter URL", "Closeout Letter URL")
 DATE_COLUMNS = ("Posted Date", "Letter Issue Date")
 OUTPUT_COLUMNS = [
@@ -46,7 +48,7 @@ def _header_columns(source: Path, line: int, headers: list[str]) -> dict[str, in
         if label in columns:
             raise ValueError(f"{source.name}: line {line}, column {index + 1}: duplicate {label!r}. Keep one column.")
         columns[label] = index
-    for label in INPUT_COLUMNS:
+    for label in REQUIRED_COLUMNS:
         if label not in columns:
             raise ValueError(f"{source.name}: line {line}, column {label!r}: required column is missing. "
                              "Add it to the header.")
@@ -68,7 +70,7 @@ def _link(raw: str, where: str, *, allow_blank: bool = False) -> str:
     if allow_blank and not raw:
         return ""
     if raw.startswith("/") and not raw.startswith("//"):
-        raw = "https://www.fda.gov" + raw
+        raw = ORIGIN + raw
     try:
         url = urlsplit(raw)
         if (url.scheme == "https" and url.hostname and url.username is None
@@ -111,7 +113,8 @@ def posted_letters(args: Namespace) -> int:
                                  "Keep the column separator for an empty value.")
             if len(cells) > len(headers):
                 raise ValueError(f"{where} {len(headers) + 1}: unexpected field. Quote values containing commas.")
-            row = {label: cells[index].strip() for label, index in columns.items()}
+            row = {label: "" for label in INPUT_COLUMNS}
+            row.update((label, cells[index].strip()) for label, index in columns.items())
             posted = _list_date(row["Posted Date"], f"{where} 'Posted Date'")
             if not start <= posted <= end:
                 continue
@@ -149,5 +152,54 @@ def posted_letters(args: Namespace) -> int:
     input_noun = "row" if total == 1 else "rows"
     print(f"Selected {len(matches)} of {in_window} {letter_noun} posted from {start} through {end} "
           f"({total} input {input_noun}).")
+    print(f"Wrote {output}.")
+    return 0
+
+
+def posted_list(args: Namespace) -> int:
+    start = _list_date(args.start.strip(), "--start")
+    end = _list_date(args.end.strip(), "--end")
+    if start > end:
+        raise ValueError("--start must be on or before --end.")
+    sources, output = args.input, args.output
+    if output.suffix.casefold() != ".csv":
+        raise ValueError("--output must end in .csv.")
+    if any(output.resolve() == source.resolve() for source in sources):
+        raise ValueError("--output must differ from the input files.")
+
+    by_url = {}
+    total = 0
+    for source in sources:
+        for line, row in read_saved_archive_page(source):
+            total += 1
+            where = f"{source.name}: data row {line}, column"
+            posted = _list_date(row["Posted Date"], f"{where} 'Posted Date'")
+            if not start <= posted <= end:
+                continue
+            issued = _list_date(row["Letter Issue Date"], f"{where} 'Letter Issue Date'", allow_blank=True)
+            row["Posted Date"] = posted.isoformat()
+            row["Letter Issue Date"] = issued.isoformat() if issued else ""
+            for label in LINK_COLUMNS:
+                row[label] = _link(row[label], f"{where} {label!r}", allow_blank=label != "Warning Letter URL")
+            key = row["Warning Letter URL"]
+            if key in by_url and by_url[key] != row:
+                raise ValueError(f"{where} 'Warning Letter URL': the saved pages disagree about this letter. "
+                                 "Save the pages again from the same FDA list view.")
+            by_url[key] = row
+
+    rows = sorted(by_url.values(), key=lambda row: row["Posted Date"], reverse=True)
+    columns = [label for label in INPUT_COLUMNS
+               if label in REQUIRED_COLUMNS or not rows or any(row[label] for row in rows)]
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".docai-posted-list-", dir=output.parent) as temporary:
+        staged = Path(temporary) / output.name
+        _write_csv(staged, columns, ([row[label] for label in columns] for row in rows), encoding="utf-8-sig")
+        staged.replace(output)
+
+    letter_noun = "letter" if len(rows) == 1 else "letters"
+    input_noun = "row" if total == 1 else "rows"
+    file_noun = "file" if len(sources) == 1 else "files"
+    print(f"Saved {len(rows)} {letter_noun} posted from {start} through {end} "
+          f"({total} input {input_noun} across {len(sources)} {file_noun}).")
     print(f"Wrote {output}.")
     return 0

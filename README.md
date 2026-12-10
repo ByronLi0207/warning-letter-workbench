@@ -35,6 +35,7 @@ Wrote matches.xlsx.
 | --- | --- | --- |
 | See the fixed directory for review files | `uv run docai demo --details` | [Rebuild the bundled sample](notes/runbook.md#rebuild-the-bundled-sample) |
 | Collect up to two letters by issue date | `uv run docai collect --start 2026-10-01 --end 2026-11-30 --limit 2` | [Collect letters by date](notes/runbook.md#collect-letters-by-date) |
+| Prepare a weekly CSV from a saved FDA list | `uv run docai posted-list --input examples/fda-list-example.json --start 2026-12-02 --end 2026-12-08 --output build/posted-list.csv` | [Prepare a saved FDA list](notes/runbook.md#prepare-a-saved-fda-list) |
 | List letters posted in a week | `uv run docai posted --input examples/fda-posted-example.csv --start 2026-12-02 --end 2026-12-08 --output build/posted-week.csv` | [Make a posting-date handoff](notes/runbook.md#make-a-posting-date-handoff) |
 | Collect only the letters in a list of links | `uv run docai collect --urls examples/urls.txt` | [Collect a list of FDA links](notes/runbook.md#collect-a-list-of-fda-links) |
 | Check extraction against the reference labels after the demo | `uv run docai evaluate --source data/fda_letters.jsonl` | [Check extraction scores](notes/runbook.md#check-extraction-scores) |
