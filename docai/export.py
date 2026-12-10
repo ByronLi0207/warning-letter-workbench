@@ -174,7 +174,8 @@ def filtered_letters_csv_lines(records: list[dict]):
     columns = ("company", "letter_date", "category", "cfr", "source_url", "office", "subject", "topics")
     rows = (
         [
-            *(record["fields"][key]["value"] for key in ("company", "letter_date", "category", "cfr")),
+            *(_csv_field_values(key, record["fields"][key])[0]
+              for key in ("company", "letter_date", "category", "cfr")),
             record["source_url"] if record["source_url"].startswith("https://www.fda.gov/") else "",
             record["fields"]["office"]["value"],
             record.get("subject", ""),
