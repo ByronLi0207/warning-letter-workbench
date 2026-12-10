@@ -46,7 +46,7 @@ uv run docai build --input build/source/fda_letters.jsonl \
   --output build/refresh --report-month 2026-11
 ```
 
-The collector reads the letters from fda.gov. It follows the site's robots policy and waits 30 seconds between requests, so allow about half a minute per letter. If it is interrupted, run the same command again and it continues from its cache.
+The collector reads the letters from fda.gov. It follows the site's robots policy and waits 30 seconds between requests, so even a few letters take several minutes. If it is interrupted, run the same command again and it continues from its cache.
 
 After review, an analyst's decisions can be merged back with `docai import-review`. The steps are in [notes/runbook.md](notes/runbook.md).
 
