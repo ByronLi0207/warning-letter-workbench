@@ -47,8 +47,8 @@ inspection of the plant and also cites aseptic area controls, the quality
 unit and lab records. The LightEyez letter is about an eye drop FDA tested.
 It cites only 211.22(a), the quality unit, and not 200.50.
 
-The review queue routes the topic field of every letter to a person. Check it:
-the tool tags three of these drug letters with "Food safety controls".
+The review queue includes the topic field for all four letters. Each letter
+has a "Manufacturing practices" tag, and none has a "Food safety controls" tag.
 
 This set is four letters from three days. It cannot show how
 often FDA cites these rules, and it does not say whether the firms fixed

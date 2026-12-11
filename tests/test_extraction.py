@@ -293,6 +293,55 @@ def test_only_substantive_topics_with_traceable_evidence():
 
 
 @pytest.mark.parametrize(
+    ("product", "subject", "paragraph", "expected_category", "food_topic"),
+    [
+        pytest.param(
+            "Drugs", "CGMP/Finished Pharmaceuticals",
+            "Your eye drops were prepared under insanitary conditions and may have been contaminated.",
+            "Drugs", False, id="drug-sanitation",
+        ),
+        pytest.param(
+            "", "CGMP/Finished Pharmaceuticals",
+            "You failed to establish adequate environmental monitoring in your aseptic processing area.",
+            "Drugs", False, id="drug-environmental-monitoring",
+        ),
+        pytest.param(
+            "Food & Beverages", "",
+            "Your products were prepared under insanitary conditions and may have been contaminated.",
+            "Food", True, id="food-sanitation",
+        ),
+        pytest.param(
+            "Animal & Veterinary", "",
+            "Your animal food was prepared under insanitary conditions and may have been contaminated.",
+            "Veterinary products", True, id="animal-food-sanitation",
+        ),
+        pytest.param(
+            "Drugs", "CGMP/Finished Pharmaceuticals",
+            "FDA observed inadequate environmental monitoring on the infant formula line.",
+            "Drugs", True, id="food-allegation-in-drug-letter",
+        ),
+    ],
+)
+def test_food_safety_controls_require_food_context_in_drug_letters(
+    product, subject, paragraph, expected_category, food_topic,
+):
+    fields = extract({
+        "source_url": "https://www.fda.gov/example",
+        "source_sha256": "a" * 64,
+        "fda_product": product,
+        "subject": subject,
+        "paragraphs": [paragraph],
+    })["fields"]
+    topics = fields["topics"]
+    assert fields["category"]["value"] == expected_category
+    assert ("Food safety controls" in topics["value"]) == food_topic
+    assert any(item.startswith("Food safety controls | ") for item in topics["evidence"]) == food_topic
+    assert topics["review_required"]
+    if expected_category == "Drugs":
+        assert "Manufacturing practices" in topics["value"]
+
+
+@pytest.mark.parametrize(
     ("paragraph", "topic"),
     [
         ("Your firm failed to prepare batch production and control records.", "Recordkeeping"),

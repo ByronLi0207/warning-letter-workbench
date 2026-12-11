@@ -68,6 +68,7 @@ _RESPONSE = re.compile(
     r"within fifteen|within 15|\(?(?:enclosures?|cc):|sincerely\b|"
     r"you should take prompt action|this letter is not intended)", re.I,
 )
+_FOOD_TOPIC_CONTEXT = re.compile("|".join((*PRODUCT_RULES["Food"], r"\bhaccp\b")), re.I)
 _CJK = re.compile(
     r"[\u2e80-\u2fdf\u3000-\u30ff\u3100-\u312f\u31a0-\u31bf\u31f0-\u31ff"
     r"\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff"
@@ -426,7 +427,9 @@ def _extract_category(
     return winner, confidence, evidence[:4], False
 
 
-def extract_topics(paragraphs: list[str], subject: str) -> tuple[list[str], list[str]]:
+def extract_topics(
+    paragraphs: list[str], subject: str, *, category: str = "",
+) -> tuple[list[str], list[str]]:
     """Match allegation phrases in context and attach one evidence item per label."""
     entries = [(0, _text(subject))] + [
         (index, _text(paragraph)) for index, paragraph in enumerate(paragraphs, 1)
@@ -434,10 +437,14 @@ def extract_topics(paragraphs: list[str], subject: str) -> tuple[list[str], list
     matches = {}
     for label, rule in TOPIC_RULES.items():
         pattern = re.compile(rule, re.I)
+        requires_food_context = category == "Drugs" and label == "Food safety controls"
         for index, text in entries:
             if index and (_RESPONSE.search(text) or not _SUBSTANTIVE.search(text)):
                 continue
             if match := pattern.search(text):
+                # Sanitation and environmental monitoring also occur in drug manufacturing.
+                if requires_food_context and not _FOOD_TOPIC_CONTEXT.search(text):
+                    continue
                 excerpt = _positioned(index, text, match.start()) if index else (
                     "FDA subject: " + _excerpt(text, match.start())
                 )
@@ -500,7 +507,7 @@ def extract(source: dict, threshold: float = DEFAULT_THRESHOLD, *, review_all_to
     )
     if category_ambiguous:
         fields["category"].update(method="product_category_ambiguity", review_required=True)
-    topics, topic_evidence = extract_topics(paragraphs, subject)
+    topics, topic_evidence = extract_topics(paragraphs, subject, category=category)
     fields["topics"] = _field(
         topics, 0.82 if topics else 0.38, topic_evidence, "allegation_phrase_rules", threshold,
     )
