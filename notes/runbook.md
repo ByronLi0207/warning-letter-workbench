@@ -163,7 +163,7 @@ Wrote build/nov-qa-from-snapshot.xlsx.
 
 For follow-up, save both versions far enough back to include the oldest letters you still track. The comparison checks for new letters in the current posting window. It also checks for newly filled response or closeout links on letters present in both snapshots through the current end date, including earlier postings. New letters carry their available links. For a letter present in both snapshots, the report shows the links added to previously empty cells. If the prior page ends partway through a date, unmatched letters on that date and earlier are reported as skipped.
 
-Use a UTF-8 tracking CSV with one row per `Warning Letter URL` and columns called `Owner` and `Disposition`. Copy the full original link address as the key. The [fictional tracking example](../examples/fda-followup-example.csv) uses team names as owners.
+Use a UTF-8 tracking CSV with one row per `Warning Letter URL` and columns called `Owner` and `Disposition`. Copy the full original link address. Matching ignores capitalization in the hostname. If the path has no match, the command tries adding or removing a single trailing slash and uses that match if it identifies one letter. Warnings list tracking rows without a match in the full current snapshot. Subject and date filters apply to the change report. The [fictional tracking example](../examples/fda-followup-example.csv) uses team names as owners.
 
 ```sh
 uv run docai posted-snapshot --input examples/fda-prior-page-example.json --offset 0 \

@@ -94,6 +94,58 @@ def test_changes_join_by_original_url_and_keep_late_follow_up_on_old_dates(tmp_p
         ]
 
 
+@pytest.mark.parametrize(("snapshot_url", "tracking_url"), [
+    (OLD_KEY, OLD_KEY.replace("example.org", "Example.ORG")),
+    (OLD_KEY, OLD_KEY + "/"),
+    (NEW_KEY, NEW_KEY.replace("?", "/?")),
+], ids=["host-case", "trailing-slash", "slash-before-query"])
+def test_changes_matches_tracking_url_variants(tmp_path, capsys, comparison_inputs, snapshot_url, tracking_url):
+    previous, current, tracking, _ = comparison_inputs
+    tracking.write_text(f"Warning Letter URL,Owner,Disposition\n{tracking_url},QA,Review\n", encoding="utf-8-sig")
+    output = tmp_path / "changes.csv"
+    capsys.readouterr()
+    assert main(_changes(output, previous, current, tracking)) == 0
+    assert capsys.readouterr().err == ""
+    with output.open(encoding="utf-8-sig", newline="") as handle:
+        row = next(row for row in csv.DictReader(handle) if row["Warning Letter URL"] == snapshot_url)
+    assert (row.get("Owner"), row.get("Disposition")) == ("QA", "Review")
+
+
+def test_changes_reports_tracking_rows_missing_from_current_snapshot(tmp_path, capsys, comparison_inputs):
+    previous, current, tracking, _ = comparison_inputs
+    tracking.write_text("Warning Letter URL,Owner,Disposition\n"
+                        "https://Example.org/letters/outside/,QA,Outside window\n"
+                        "https://example.org/letters/other,QA,Other subject\n"
+                        "https://example.org/letters/00126,QA,Unchanged\n"
+                        f"{OLD_KEY.replace('/letters/', '/Letters/')},QA,Different path\n"
+                        f"{NEW_KEY.replace('view=qa', 'view=QA')},QA,Different query\n",
+                        encoding="utf-8-sig")
+    output = tmp_path / "changes.csv"
+    capsys.readouterr()
+    assert main(_changes(output, previous, current, tracking)) == 0
+    warning = capsys.readouterr().err
+    assert "tracking.csv: 2 tracking rows without a match in current.json" in warning
+    assert "lines 5, 6, column 'Warning Letter URL'" in warning
+    assert "Copy the exact URL" in warning
+    with output.open(encoding="utf-8-sig", newline="") as handle:
+        assert "Owner" not in next(csv.reader(handle))
+
+
+def test_changes_prefers_matching_path_when_both_slash_forms_are_present(tmp_path, comparison_inputs):
+    previous, _, tracking, current_rows = comparison_inputs
+    current_rows.insert(4, _row("11/14/2026", OLD_KEY + "/"))
+    current = _capture(tmp_path / "current-with-both-paths.json", current_rows, "2026-11-01", "2026-11-30",
+                       "2026-12-04T20:00:00Z")
+    tracking.write_text(f"Warning Letter URL,Owner,Disposition\n{OLD_KEY.replace('example.org', 'Example.org')},QA,Review\n"
+                        f"{OLD_KEY}/,Operations,Archive\n", encoding="utf-8-sig")
+    output = tmp_path / "changes.csv"
+    assert main(_changes(output, previous, current, tracking)) == 0
+    with output.open(encoding="utf-8-sig", newline="") as handle:
+        owners = {row["Warning Letter URL"]: row["Owner"] for row in csv.DictReader(handle)}
+    assert owners[OLD_KEY] == "QA"
+    assert owners[OLD_KEY + "/"] == "Operations"
+
+
 def test_changes_workbook_has_clickable_short_links_and_includes_earlier_changes(tmp_path, comparison_inputs):
     previous, _, tracking, current_rows = comparison_inputs
     current = _capture(tmp_path / "current-short-window.json", current_rows, "2026-11-15", "2026-11-30",
@@ -132,6 +184,8 @@ def test_changes_omits_empty_optional_columns(tmp_path, comparison_inputs, subje
     ("Warning Letter URL,Owner\n", "line 1, column 'Disposition': required column is missing"),
     (f"Warning Letter URL,Owner,Disposition\n{OLD_KEY},QA\n", "line 2, column 'Disposition': missing field"),
     (f"Warning Letter URL,Owner,Disposition\n{OLD_KEY},QA,Review\n{OLD_KEY},Operations,Archive\n",
+     "line 3, column 'Warning Letter URL': duplicate letter from line 2"),
+    (f"Warning Letter URL,Owner,Disposition\n{OLD_KEY},QA,Review\n{OLD_KEY}/,Operations,Archive\n",
      "line 3, column 'Warning Letter URL': duplicate letter from line 2"),
 ])
 def test_changes_reports_bad_tracking_rows_without_replacing_output(tmp_path, capsys, comparison_inputs, data, message):

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import sys
 import tempfile
 from argparse import Namespace
-from collections import Counter
+from collections import Counter, defaultdict
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import __version__
 from .export import _write_csv
@@ -72,6 +74,38 @@ def _read_tracking(path: Path) -> dict[str, tuple[int, dict[str, str]]]:
     return tracking
 
 
+def _tracking_url_key(url: str) -> tuple[str, str, str]:
+    parts = urlsplit(url)
+    # Keep the query and fragment as supplied, including any empty delimiters.
+    suffix = url[len("https://") + len(parts.netloc) + len(parts.path):]
+    return parts.netloc.lower(), parts.path, suffix
+
+
+def _match_tracking(path: Path, current_urls: set[str]) -> tuple[dict[str, tuple[int, dict[str, str]]], list[int]]:
+    by_key = defaultdict(list)
+    for url in current_urls:
+        by_key[_tracking_url_key(url)].append(url)
+
+    matched = {}
+    unmatched = []
+    for url, (line, fields) in _read_tracking(path).items():
+        if url not in current_urls:
+            host, url_path, suffix = _tracking_url_key(url)
+            candidates = by_key.get((host, url_path, suffix), [])
+            if not candidates and not url_path.endswith("//"):
+                alternate = url_path.removesuffix("/") if url_path.endswith("/") else url_path + "/"
+                candidates = by_key.get((host, alternate, suffix), [])
+            if len(candidates) != 1:
+                unmatched.append(line)
+                continue
+            url = candidates[0]
+        if url in matched:
+            raise ValueError(f"{path.name}: line {line}, column {LETTER_URL!r}: duplicate letter from line "
+                             f"{matched[url][0]}. Keep one tracking row per warning letter URL.")
+        matched[url] = line, fields
+    return matched, unmatched
+
+
 def _event_counts(counts: Counter[str]) -> str:
     return ", ".join(f"{counts[label]} {label.lower()}{'s' if counts[label] != 1 else ''}"
                      for label in ("New letter", *FOLLOW_UP.values()))
@@ -98,7 +132,7 @@ def posted_changes(args: Namespace) -> int:
     if datetime.fromisoformat(current["saved_at"]) <= datetime.fromisoformat(previous["saved_at"]):
         raise ValueError(f"{args.current.name} and {args.previous.name}: use a --current snapshot saved after --previous.")
 
-    tracking = _read_tracking(args.tracking)
+    tracking, unmatched = _match_tracking(args.tracking, {row[LETTER_URL] for _, row in current_rows})
     before = {row[LETTER_URL]: row for _, row in previous_rows}
     matches = []
     skipped = 0
@@ -169,5 +203,13 @@ def posted_changes(args: Namespace) -> int:
     print(summary)
     if skipped:
         print(skipped_note)
+    if unmatched:
+        count = len(unmatched)
+        row_noun = "row" if count == 1 else "rows"
+        line_noun = "line" if count == 1 else "lines"
+        line_numbers = ", ".join(str(line) for line in unmatched)
+        print(f"{args.tracking.name}: {count} tracking {row_noun} without a match in {args.current.name} "
+              f"({line_noun} {line_numbers}, column {LETTER_URL!r}). Check the snapshot coverage. "
+              "Copy the exact URL from the FDA list into the tracking CSV.", file=sys.stderr)
     print(f"Wrote {args.output}.")
     return 0
