@@ -224,9 +224,12 @@ def _parser() -> argparse.ArgumentParser:
     review.set_defaults(handler=_import_review)
 
     search = commands.add_parser("search", help="Filter warning letters and export the matches")
-    search.add_argument("--input", action=_StoreOnce, type=Path, required=True,
-                        help="Built bundle directory or letters CSV")
-    search.add_argument("--company", action=_StoreOnce, help="Company text to find, ignoring case")
+    search.add_argument("--input", action=_StoreOnce, type=Path,
+                        help="Built bundle directory or letters CSV (default: packaged FDA archive)")
+    company_search = search.add_mutually_exclusive_group()
+    company_search.add_argument("--company", action=_StoreOnce, help="Company text to find")
+    company_search.add_argument("--companies", action=_StoreOnce, type=Path, metavar="SUPPLIERS.csv",
+                                help="Screen names from a supplier CSV")
     search.add_argument("--cfr", action=_StoreOnce, help="Title 21 CFR part, section, or subsection")
     search.add_argument("--category", action=_StoreOnce, help="Exact product category, ignoring case")
     search.add_argument("--start", action=_StoreOnce, metavar="YYYY-MM-DD", help="First issue date, inclusive")

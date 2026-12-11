@@ -16,6 +16,8 @@ The December 1, 2026 index collection observed 1,875 unique eligible URLs across
 
 The collector attempted all 120 selected URLs and obtained 119 usable HTML bodies. It recorded one redirect rejected by FDA crawl rules. The retrieved letters represent 32 issue months from December 2023 through October 2026.
 
+The packaged [screening index](../docai/archive/letters.csv) includes every entry in this issue-date frame. Citation source text was available for 1,812 entries, with citations extracted for 1,633. The other 63 entries have legacy opaque identifiers and no available link to the body. The [coverage manifest](../docai/archive/coverage.json) lists the missing entries, inputs, and checksums.
+
 ## Personal data in the snapshot and its history
 
 The redaction policy removes detected phone numbers, response contact details, and identified personal names from public prose. For protected recipients, it also masks street addresses, narrative dates and external business links while preserving the structured FDA issue and posting dates. For most letters, `source_url` is the FDA link. For letters whose recipients need privacy protection, it holds a code beginning with `urn:docai:source:`. The FDA link stays private.
@@ -33,6 +35,12 @@ The HTML downloader uses public FDA endpoints and follows the 30-second wildcard
 The FDA archive explains that subsequent interactions can change the regulatory status of an issue. Consult the current FDA page before using a letter for a compliance decision.
 
 ## For maintainers
+
+### Screening index
+
+The index joins company labels from the December 8 FDA listing mirror to the frozen frame by the official URL and issue date. The index preserves the sample's category and citation values and extracts Title 21 citations from saved FDA letter text, including an August 10 bulk corpus, an October update, Internet Archive and Common Crawl captures, and the collector cache. Recipient redactions follow the public snapshot policy. [December 8 FDA listing mirror](https://data.pharmabro.si/fda-warning-letters/2026-12-08/manifest.json)
+
+To reproduce the index from saved inputs, export `letter_url`, `letter_issue_date AS letter_date` and `company_name AS company` from the dated `wl_letters.parquet` listing to CSV. Pass that CSV to `uv run python -m scripts.build_archive_index --listing archive-listing.csv`, adding `--body-corpus` for each saved FDA body JSONL and `--fda-cache` for an existing collector cache. Provide the private label redactions with `--redactions` as a JSON map of FDA URLs to opaque IDs or null when the source URL may be retained. The manifest identifies the public input files. A blank CFR field can represent a letter without an extracted Title 21 citation or an unavailable body.
 
 ### Sampling
 

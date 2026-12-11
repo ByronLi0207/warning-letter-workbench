@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import json
 import re
 import sys
 import tempfile
@@ -27,6 +28,11 @@ COLUMN_ALIASES = {
     "cfr": "cfr citations",
     "source_url": "source url",
 }
+ARCHIVE_CSV = Path(__file__).with_name("archive") / "letters.csv"
+SUPPLIER_ALIASES = {"company name", "supplier", "supplier name", "vendor", "vendor name"}
+COMPANY_WORDS = {"lab": "laboratory", "labs": "laboratories"}
+LEGAL_SUFFIXES = {"inc", "incorporated", "llc", "ltd", "limited", "corp", "corporation", "plc", "llp"}
+APOSTROPHES = str.maketrans("", "", "'‘’ʻʼ‛")
 CFR_NUMBER = re.compile(r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+[a-z]?(?:-[0-9]+)?)?(?:\([a-z0-9]+\))*")
 INVALID_UTF8 = re.compile(r"[\udc80-\udcff]")
 POSTED_WIDTHS = {
@@ -44,6 +50,18 @@ POSTED_WIDTHS = {
 
 def _normalized(value: str) -> str:
     return unicodedata.normalize("NFKC", value).strip().casefold()
+
+
+def _company_words(value: str) -> list[str]:
+    words = re.findall(r"[^\W_]+", _normalized(value).translate(APOSTROPHES))
+    return [COMPANY_WORDS.get(word, word) for word in words]
+
+
+def _supplier_key(value: str) -> tuple[str, ...]:
+    words = _company_words(value)
+    if len(words) > 1 and words[-1] in LEGAL_SUFFIXES:
+        words.pop()
+    return tuple(words)
 
 
 def _citation(value: str, location: str) -> str:
@@ -95,7 +113,7 @@ def _csv_rows(path: Path):
                 yield line, cells
 
 
-def _headers(path: Path, line: int, cells: list[str]) -> tuple[list[str], dict[str, str]]:
+def _checked_headers(path: Path, line: int, cells: list[str]) -> list[str]:
     headers = [cell.strip().casefold() for cell in cells]
     seen = set()
     for position, name in enumerate(headers, 1):
@@ -105,6 +123,12 @@ def _headers(path: Path, line: int, cells: list[str]) -> tuple[list[str], dict[s
         if name in seen:
             raise ValueError(f"{where}: duplicate column name {name!r}. Give each column a unique name.")
         seen.add(name)
+    return headers
+
+
+def _headers(path: Path, line: int, cells: list[str]) -> tuple[list[str], dict[str, str]]:
+    headers = _checked_headers(path, line, cells)
+    seen = set(headers)
     columns = {
         name: name if name in seen else alias
         for name, alias in COLUMN_ALIASES.items()
@@ -124,17 +148,29 @@ def _headers(path: Path, line: int, cells: list[str]) -> tuple[list[str], dict[s
     return headers, columns
 
 
+def _check_row(path: Path, line: int, headers: list[str], cells: list[str]) -> None:
+    where = f"{path.name}: line {line}, column"
+    if len(cells) < len(headers):
+        raise ValueError(f"{where} {headers[len(cells)]!r}: missing field. Use an empty cell for a missing value.")
+    if len(cells) > len(headers):
+        raise ValueError(f"{where} {len(headers) + 1}: unexpected field. Quote values containing commas.")
+
+
 def _table(rows: Iterable[dict[str, str]], source_columns: dict[str, str], status_column: str | None) -> None:
     columns = tuple(source_columns[name] for name in ("letter_date", "company", "category", "cfr"))
     headings = ("Issue date", "Company", "Category", "21 CFR")
     if status_column:
         columns += (status_column,)
         headings += ("CFR match status",)
+    _print_table(headings, (tuple(row[key] for key in columns) for row in rows))
+
+
+def _print_table(headings, rows) -> None:
     table = [headings]
     for row in rows:
         table.append(tuple(
-            "".join(char if char.isprintable() else " " for char in csv_filter_text(row[key])).strip()
-            for key in columns
+            "".join(char if char.isprintable() else " " for char in csv_filter_text(cell)).strip()
+            for cell in row
         ))
     widths = [max(map(len, column)) for column in zip(*table)]
     for cells in table:
@@ -251,8 +287,64 @@ def _write_xlsx(path: Path, source: Path, header_line: int, headers: list[str], 
         raise ValueError(f"Could not write XLSX: {error}") from error
 
 
+def _export_search(output, source, header_line, headers, matches, *, https_links=()):
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".docai-search-", dir=output.parent) as temporary:
+        staged = Path(temporary) / output.name
+        if output.suffix.casefold() == ".xlsx":
+            _write_xlsx(staged, source, header_line, headers, matches, https_links=https_links)
+        else:
+            _write_csv(staged, headers, (row.values() for _, row in matches))
+        staged.replace(output)
+
+
+def _screen_suppliers(path: Path, output: Path | None, companies: set[tuple[str, ...]], letter_count: int) -> None:
+    with closing(_csv_rows(path)) as rows:
+        header_line, headers = next(rows, (1, []))
+        keys = _checked_headers(path, header_line, headers)
+        if "company" in keys:
+            index = keys.index("company")
+        else:
+            aliases = [index for index, key in enumerate(keys)
+                       if re.sub(r"[\s_-]+", " ", key) in SUPPLIER_ALIASES]
+            if len(aliases) > 1:
+                raise ValueError(f"{path.name}: line {header_line}: multiple supplier name columns. "
+                                 "Rename the intended column to 'company'.")
+            if not aliases:
+                raise ValueError(f"{path.name}: line {header_line}: missing supplier name column. "
+                                 "Use 'company', 'Company Name', 'Supplier Name', or 'Vendor Name'.")
+            index = aliases[0]
+        status_column = "match"
+        suffix = 2
+        while status_column in keys:
+            status_column = f"match_{suffix}"
+            suffix += 1
+        output_headers = [*headers, status_column]
+        screened = []
+        matched = 0
+        selected_header = headers[index].strip()
+        for line, cells in rows:
+            if not any(cell.strip() for cell in cells):
+                continue
+            _check_row(path, line, headers, cells)
+            key = _supplier_key(csv_filter_text(cells[index]))
+            if not key:
+                raise ValueError(f"{path.name}: line {line}, column {selected_header!r}: enter a supplier name.")
+            is_match = key in companies
+            matched += is_match
+            screened.append((line, dict(zip(output_headers, [*cells, "match" if is_match else "no match"]))))
+    if output:
+        _export_search(output, path, header_line, output_headers, screened)
+    else:
+        _print_table((" ".join(selected_header.split()), status_column),
+                     ((row[headers[index]], row[status_column]) for _, row in screened))
+    print(f"Using supplier column {selected_header!r}.")
+    print(f"Matched {matched} of {len(screened)} suppliers against {letter_count} letters.")
+
+
 def search_letters(args: Namespace) -> int:
     company, category = _normalized(args.company or ""), _normalized(args.category or "")
+    company_words = " ".join(_company_words(company))
     citation = _citation(args.cfr, "--cfr") if args.cfr is not None else ""
     section, subsection, _ = citation.partition("(")
     start = _issue_date(args.start, "--start") if args.start is not None else None
@@ -260,14 +352,20 @@ def search_letters(args: Namespace) -> int:
     if start and end and start > end:
         raise ValueError("--start must be on or before --end.")
 
-    source = pin_bundle(args.input) / "letters.csv" if args.input.is_dir() else args.input
+    source = args.input or ARCHIVE_CSV
+    if source.is_dir():
+        source = pin_bundle(source) / "letters.csv"
+    coverage = None
+    if source.resolve() == ARCHIVE_CSV.resolve():
+        coverage = json.loads(ARCHIVE_CSV.with_name("coverage.json").read_text(encoding="utf-8"))
     output = args.output
     if output:
-        suffix = output.suffix.casefold()
-        if suffix not in (".csv", ".xlsx"):
+        if output.suffix.casefold() not in (".csv", ".xlsx"):
             raise ValueError("--output must end in .csv or .xlsx.")
         if output.resolve() == source.resolve():
             raise ValueError("--output must differ from the input CSV.")
+        if args.companies and output.resolve() == args.companies.resolve():
+            raise ValueError("--output must differ from the supplier CSV.")
 
     matches = []
     candidates = []
@@ -281,10 +379,7 @@ def search_letters(args: Namespace) -> int:
                 continue
             total += 1
             where = f"{source.name}: line {line}, column"
-            if len(cells) < len(headers):
-                raise ValueError(f"{where} {headers[len(cells)]!r}: missing field. Use an empty cell for a missing value.")
-            if len(cells) > len(headers):
-                raise ValueError(f"{where} {len(headers) + 1}: unexpected field. Quote values containing commas.")
+            _check_row(source, line, headers, cells)
             row = dict(zip(headers, cells))
             raw_date = csv_filter_text(row[date_column]).strip()
             issued = _issue_date(raw_date, f"{where} {date_column!r}") if raw_date else None
@@ -292,9 +387,12 @@ def search_letters(args: Namespace) -> int:
                 _citation(value, f"{where} {cfr_column!r}")
                 for value in csv_filter_text(row[cfr_column]).split("|") if value.strip()
             ]
+            if company and company not in _normalized(csv_filter_text(row[company_column])):
+                name_words = " ".join(_company_words(csv_filter_text(row[company_column])))
+                if not company_words or f" {company_words} " not in f" {name_words} ":
+                    continue
             if (
-                (company and company not in _normalized(csv_filter_text(row[company_column])))
-                or (category and category != (_normalized(csv_filter_text(row[category_column])) or "unclassified"))
+                (category and category != (_normalized(csv_filter_text(row[category_column])) or "unclassified"))
                 or (start and (issued is None or issued < start))
                 or (end and (issued is None or issued > end))
             ):
@@ -307,7 +405,7 @@ def search_letters(args: Namespace) -> int:
 
     matched_count = len(matches)
     status_column = None
-    if candidates:
+    if candidates and not args.companies:
         status_column = "cfr_match_status"
         index = 2
         while status_column in headers:
@@ -319,23 +417,24 @@ def search_letters(args: Namespace) -> int:
         for _, row in candidates:
             row[status_column] = "subsection unknown"
         matches.extend(candidates)
-    matches.sort(key=lambda match: (csv_filter_text(match[1][date_column]).strip(), -match[0]), reverse=True)
-    if output:
-        output.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix=".docai-search-", dir=output.parent) as temporary:
-            staged = Path(temporary) / output.name
-            if suffix == ".xlsx":
-                https_links = (columns["source_url"],) if "source_url" in columns else ()
-                _write_xlsx(staged, source, header_line, headers, matches, https_links=https_links)
-            else:
-                _write_csv(staged, headers, (row.values() for _, row in matches))
-            staged.replace(output)
+    if args.companies:
+        companies = {_supplier_key(csv_filter_text(row[company_column])) for _, row in matches}
+        _screen_suppliers(args.companies, output, companies, total)
     else:
-        _table((row for _, row in matches), columns, status_column)
-    print(f"Matched {matched_count} of {total} letters.")
+        matches.sort(key=lambda match: (csv_filter_text(match[1][date_column]).strip(), -match[0]), reverse=True)
+        if output:
+            https_links = (columns["source_url"],) if "source_url" in columns else ()
+            _export_search(output, source, header_line, headers, matches, https_links=https_links)
+        else:
+            _table((row for _, row in matches), columns, status_column)
+        print(f"Matched {matched_count} of {total} letters.")
     if candidates:
         unit = "candidate" if len(candidates) == 1 else "candidates"
         print(f"Subsection unknown for {citation} in {len(candidates)} section-level {unit}.", file=sys.stderr)
+    if coverage is not None:
+        print(f"Archive dates {coverage['start_date']} to {coverage['end_date']}. "
+              f"{coverage['protected_rows']} recipients withheld. "
+              f"{len(coverage['missing_body_ids'])} letters lack citation source text.")
     if output:
         print(f"Wrote {output}.")
     return 0

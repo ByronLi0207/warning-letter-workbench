@@ -288,7 +288,7 @@ A run with some successful letters can publish despite individual bad links. The
 
 ## Search for matching letters
 
-Search a built bundle such as `build` or `build/targets`, or pass a letters CSV directly. This example combines filters on fictional records.
+Omit `--input` to search the included FDA archive snapshot by company, issue date, or CFR citation. Use `--input build` to search the demo sample for evidence passages, or pass your own letters CSV as in this example.
 
 Use a comma-delimited UTF-8 CSV with `company`, `letter_date`, `category`, and `cfr` headers. `Company Name`, `Issue Date`, `Product Category`, and `CFR Citations` also work. Export issue dates as `YYYY-MM-DD` without a time, separate CFR citations with `|`, and quote cells that contain commas. Leave missing values blank and keep the column separators.
 
@@ -298,11 +298,43 @@ uv run docai search --input examples/warning-letters.csv --company "Cedar Inlet"
   --start 2025-01-01 --end 2025-03-31
 ```
 
-Company text matches anywhere in the name, category names match exactly, and both ignore case. Dates include both endpoints. A date filter excludes rows with a blank issue date. A CFR part matches sections in that part. Use each search option once.
+Company text matches anywhere in the name and handles apostrophe and punctuation variants and abbreviations such as `Labs` for `Laboratories`. Category names match exactly, and both filters ignore case. Dates include both endpoints. A date filter excludes rows with a blank issue date. A CFR part matches sections in that part. Use each search option once.
 
 A subsection query checks each letter's citations. The built `letters.csv` retains full section and subsection numbers written with Title 21 CFR. If the CSV has only a section number for a letter, the search lists it as `subsection unknown` for review. The printed match count covers confirmed citations only. Check the original letter for shorthand citations.
 
 Add `--output matches.csv` or `--output matches.xlsx` to export all source columns. The XLSX file makes HTTPS addresses in `source_url` or `Source URL` clickable. When there are candidates to review, the export includes them and marks rows as `matched` or `subsection unknown` in a CFR match status column.
+
+### Screen a supplier list
+
+Pass a UTF-8 CSV export to `--companies`. The command reports the selected header and uses `company` first, then a single company, supplier, or vendor name alias. Screening compares normalized whole names with common legal suffixes removed. File output keeps the original columns and adds a `match` column.
+
+```sh
+uv run docai search --input build --companies suppliers.csv
+```
+
+With `Supplier Name` containing `Nature's Elements` and `West Coast Labs`, the demo sample produces this result.
+
+```text
+Supplier Name      match
+Nature's Elements  match
+West Coast Labs    match
+Using supplier column 'Supplier Name'.
+Matched 2 of 2 suppliers against 119 letters.
+```
+
+### Search the archive
+
+The included index covers the 1,875 entries observed from December 2023 through November 2026. A blank CFR cell can reflect an unavailable letter body or a body with no extracted 21 CFR citation. Category and evidence review are available in the [sample bundle](#rebuild-the-bundled-sample). [Archive coverage and provenance](../data/README.md)
+
+```sh
+uv run docai search --start 2025-01-01 --end 2025-12-31 --cfr 111 --output build/part111-2025.csv
+```
+
+```text
+Matched 9 of 1875 letters.
+Archive dates 2023-12-01 to 2026-11-30. 72 recipients withheld. 63 letters lack citation source text.
+Wrote build/part111-2025.csv.
+```
 
 ## Check extraction scores
 

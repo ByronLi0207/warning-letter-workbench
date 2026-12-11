@@ -1,12 +1,90 @@
 import csv
+import hashlib
+import json
 import sqlite3
 from contextlib import closing
+from pathlib import Path
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
 import pytest
 
 from docai.cli import main
+
+
+def test_search_screens_supplier_exports_without_manual_renaming(tmp_path, capsys):
+    source = tmp_path / "letters.csv"
+    source.write_text(
+        "company,letter_date,category,cfr\n"
+        "O’Dell Ingredients Inc.,2026-01-01,Food,111.70\n"
+        '"North Reach Laboratories, Inc.",2026-01-01,Food,111.70\n'
+        "Farnorth Reach Laboratories,2026-01-01,Food,111.70\n",
+        encoding="utf-8",
+    )
+    suppliers = tmp_path / "suppliers.csv"
+    suppliers.write_bytes(
+        b"\xef\xbb\xbf Supplier ID,Supplier Name,Site\r\n"
+        b"A-101,O'Dell Ingredients,Main\r\n"
+        b"B-202,North-Reach Labs,Main\r\n"
+        b"C-303,North Reach Labs Holdings,Main\r\n"
+    )
+    destination = tmp_path / "screened.csv"
+    base = ["search", "--input", str(source)]
+    assert main([*base, "--company", "O'Dell Ingredients"]) == 0
+    assert "Matched 1 of 3 letters." in capsys.readouterr().out
+    assert main([*base, "--company", "North-Reach Labs"]) == 0
+    assert "Matched 1 of 3 letters." in capsys.readouterr().out
+    assert main([*base, "--companies", str(suppliers), "--output", str(destination)]) == 0
+    output = capsys.readouterr().out
+    assert "Using supplier column 'Supplier Name'." in output
+    assert "Matched 2 of 3 suppliers against 3 letters." in output
+    with destination.open(newline="") as handle:
+        assert list(csv.reader(handle)) == [
+            [" Supplier ID", "Supplier Name", "Site", "match"],
+            ["A-101", "O'Dell Ingredients", "Main", "match"],
+            ["B-202", "North-Reach Labs", "Main", "match"],
+            ["C-303", "North Reach Labs Holdings", "Main", "no match"],
+        ]
+
+    suppliers.write_text("Supplier Name,company,Vendor Name\nNorth Reach Labs,Unknown,O'Dell Ingredients\n")
+    assert main([*base, "--companies", str(suppliers)]) == 0
+    output = capsys.readouterr().out
+    assert "Using supplier column 'company'." in output
+    assert "Unknown  no match" in output
+
+    suppliers.write_text("Supplier Name,Vendor Name\nNorth Reach Labs,Unknown\n")
+    with pytest.raises(SystemExit) as terminated:
+        main([*base, "--companies", str(suppliers)])
+    assert terminated.value.code == 1
+    assert "multiple supplier name columns" in capsys.readouterr().err
+
+
+def test_search_defaults_to_packaged_archive_and_finds_non_sample_citations(tmp_path, monkeypatch, capsys):
+    root = Path(__file__).resolve().parents[1]
+    sample = root / "docs" / "letters.csv"
+    monkeypatch.chdir(tmp_path)
+    query = ["search", "--start", "2025-01-01", "--end", "2025-12-31", "--cfr", "111"]
+    assert main(query) == 0
+    output = capsys.readouterr().out
+    assert "Time Challenger Labs International" in output
+    assert "of 1875 letters." in output
+    assert "Archive dates 2023-12-01 to 2026-11-30." in output
+    assert main([*query, "--input", str(sample)]) == 0
+    assert "Matched 0 of 119 letters." in capsys.readouterr().out
+    with (root / "data" / "source_population.jsonl").open(encoding="utf-8") as handle:
+        frame = {(row["source_url"], row["letter_date"]) for row in map(json.loads, handle)}
+    snapshot = root / "docai" / "archive"
+    index = snapshot / "letters.csv"
+    with index.open(encoding="utf-8", newline="") as handle:
+        archive = [(row["source_url"], row["letter_date"]) for row in csv.DictReader(handle)]
+    assert len(archive) == len(set(archive)) == len(frame) == 1875
+    coverage = json.loads((snapshot / "coverage.json").read_text(encoding="utf-8"))
+    assert hashlib.sha256(index.read_bytes()).hexdigest() == coverage["index"]["sha256"]
+    added = set(archive) - frame
+    removed = frame - set(archive)
+    assert len(added) == len(removed) == coverage["replaced_source_ids"]
+    assert all(url.startswith("urn:docai:source:") for url, _ in added)
+    assert sorted(day for _, day in added) == sorted(day for _, day in removed)
 
 
 def test_search_exports_the_same_matches_as_an_independent_sqlite_query(tmp_path, capsys):

@@ -2,7 +2,7 @@
 
 Find FDA warning letters by company, issue date, product category or 21 CFR section, read the supporting passages, and export the matches.
 
-The sample covers 119 of 1,875 FDA archive entries with issue dates from December 2023 through November 2026. [Open the letter table](https://byronli0207.github.io/warning-letter-workbench/), or download the repository and open your local `docs/index.html` in a browser. The page works offline.
+The CLI searches 1,875 FDA archive entries issued from December 2023 through November 2026. [Open the 119-letter evidence sample](https://byronli0207.github.io/warning-letter-workbench/) or use `docs/index.html` offline.
 
 ![The letter table with filters for company, CFR citation, product category and issue date](media/workbench.png)
 
