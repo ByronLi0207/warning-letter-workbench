@@ -20,6 +20,13 @@ from .bundle import pin_bundle
 from .export import _write_csv, csv_filter_text
 
 REQUIRED_COLUMNS = ("company", "letter_date", "category", "cfr")
+COLUMN_ALIASES = {
+    "company": "company name",
+    "letter_date": "issue date",
+    "category": "product category",
+    "cfr": "cfr citations",
+    "source_url": "source url",
+}
 CFR_NUMBER = re.compile(r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+[a-z]?(?:-[0-9]+)?)?(?:\([a-z0-9]+\))*")
 INVALID_UTF8 = re.compile(r"[\udc80-\udcff]")
 POSTED_WIDTHS = {
@@ -59,7 +66,9 @@ def _issue_date(value: str, location: str) -> date:
             return parsed
     except ValueError:
         pass
-    raise ValueError(f"{location}: expected a valid date in YYYY-MM-DD format.")
+    raise ValueError(
+        f"{location}: Remove the time and enter a calendar date as YYYY-MM-DD, for example 2025-10-02."
+    )
 
 
 def _csv_rows(path: Path):
@@ -86,7 +95,7 @@ def _csv_rows(path: Path):
                 yield line, cells
 
 
-def _headers(path: Path, line: int, cells: list[str]) -> list[str]:
+def _headers(path: Path, line: int, cells: list[str]) -> tuple[list[str], dict[str, str]]:
     headers = [cell.strip().casefold() for cell in cells]
     seen = set()
     for position, name in enumerate(headers, 1):
@@ -96,7 +105,12 @@ def _headers(path: Path, line: int, cells: list[str]) -> list[str]:
         if name in seen:
             raise ValueError(f"{where}: duplicate column name {name!r}. Give each column a unique name.")
         seen.add(name)
-    missing = [name for name in REQUIRED_COLUMNS if name not in seen]
+    columns = {
+        name: name if name in seen else alias
+        for name, alias in COLUMN_ALIASES.items()
+        if name in seen or alias in seen
+    }
+    missing = [name for name in REQUIRED_COLUMNS if name not in columns]
     if len(missing) == 1:
         raise ValueError(
             f"{path.name}: line {line}, column {missing[0]!r}: required column is missing. Add it to the header."
@@ -107,11 +121,11 @@ def _headers(path: Path, line: int, cells: list[str]) -> list[str]:
             f"{path.name}: line {line}: missing required columns {names}. "
             "Rename the corresponding columns or add them to the comma-separated header."
         )
-    return headers
+    return headers, columns
 
 
-def _table(rows: Iterable[dict[str, str]], status_column: str | None) -> None:
-    columns = ("letter_date", "company", "category", "cfr")
+def _table(rows: Iterable[dict[str, str]], source_columns: dict[str, str], status_column: str | None) -> None:
+    columns = tuple(source_columns[name] for name in ("letter_date", "company", "category", "cfr"))
     headings = ("Issue date", "Company", "Category", "21 CFR")
     if status_column:
         columns += (status_column,)
@@ -260,7 +274,8 @@ def search_letters(args: Namespace) -> int:
     total = 0
     with closing(_csv_rows(source)) as rows:
         header_line, cells = next(rows, (1, []))
-        headers = _headers(source, header_line, cells)
+        headers, columns = _headers(source, header_line, cells)
+        company_column, date_column, category_column, cfr_column = (columns[name] for name in REQUIRED_COLUMNS)
         for line, cells in rows:
             if not any(cell.strip() for cell in cells):
                 continue
@@ -271,15 +286,15 @@ def search_letters(args: Namespace) -> int:
             if len(cells) > len(headers):
                 raise ValueError(f"{where} {len(headers) + 1}: unexpected field. Quote values containing commas.")
             row = dict(zip(headers, cells))
-            raw_date = csv_filter_text(row["letter_date"]).strip()
-            issued = _issue_date(raw_date, f"{where} 'letter_date'") if raw_date else None
+            raw_date = csv_filter_text(row[date_column]).strip()
+            issued = _issue_date(raw_date, f"{where} {date_column!r}") if raw_date else None
             citations = [
-                _citation(value, f"{where} 'cfr'")
-                for value in csv_filter_text(row["cfr"]).split("|") if value.strip()
+                _citation(value, f"{where} {cfr_column!r}")
+                for value in csv_filter_text(row[cfr_column]).split("|") if value.strip()
             ]
             if (
-                (company and company not in _normalized(csv_filter_text(row["company"])))
-                or (category and category != (_normalized(csv_filter_text(row["category"])) or "unclassified"))
+                (company and company not in _normalized(csv_filter_text(row[company_column])))
+                or (category and category != (_normalized(csv_filter_text(row[category_column])) or "unclassified"))
                 or (start and (issued is None or issued < start))
                 or (end and (issued is None or issued > end))
             ):
@@ -304,18 +319,19 @@ def search_letters(args: Namespace) -> int:
         for _, row in candidates:
             row[status_column] = "subsection unknown"
         matches.extend(candidates)
-    matches.sort(key=lambda match: (csv_filter_text(match[1]["letter_date"]).strip(), -match[0]), reverse=True)
+    matches.sort(key=lambda match: (csv_filter_text(match[1][date_column]).strip(), -match[0]), reverse=True)
     if output:
         output.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix=".docai-search-", dir=output.parent) as temporary:
             staged = Path(temporary) / output.name
             if suffix == ".xlsx":
-                _write_xlsx(staged, source, header_line, headers, matches, https_links=("source_url",))
+                https_links = (columns["source_url"],) if "source_url" in columns else ()
+                _write_xlsx(staged, source, header_line, headers, matches, https_links=https_links)
             else:
                 _write_csv(staged, headers, (row.values() for _, row in matches))
             staged.replace(output)
     else:
-        _table((row for _, row in matches), status_column)
+        _table((row for _, row in matches), columns, status_column)
     print(f"Matched {matched_count} of {total} letters.")
     if candidates:
         unit = "candidate" if len(candidates) == 1 else "candidates"

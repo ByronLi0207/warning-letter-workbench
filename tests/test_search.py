@@ -197,7 +197,7 @@ def test_search_reports_csv_line_and_column_without_replacing_export(tmp_path, c
 
 def test_search_reports_all_missing_required_columns(tmp_path, capsys):
     source = tmp_path / "supplier-review.csv"
-    source.write_bytes(b"\xef\xbb\xbf\r\n Company ,Issue Date,Reference\r\n")
+    source.write_bytes(b"\xef\xbb\xbf\r\n Company ,Export Date,Reference\r\n")
 
     with pytest.raises(SystemExit) as terminated:
         main(["search", "--input", str(source)])
@@ -209,6 +209,52 @@ def test_search_reports_all_missing_required_columns(tmp_path, capsys):
         "docai: supplier-review.csv: line 2: missing required columns 'letter_date', 'category', 'cfr'. "
         "Rename the corresponding columns or add them to the comma-separated header."
     ]
+
+
+@pytest.mark.parametrize(
+    ("canonical", "alias"),
+    [("company", "Company Name"), ("letter_date", "Issue Date"),
+     ("category", "Product Category"), ("cfr", "CFR Citations")],
+)
+def test_search_accepts_report_header_aliases(tmp_path, capsys, canonical, alias):
+    source = tmp_path / "supplier-index.csv"
+    headers = ["company", "letter_date", "category", "cfr"]
+    headers[headers.index(canonical)] = alias
+    with source.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow([*headers, "Audit Note"])
+        writer.writerow(["Example Device, Ltd.", "2025-10-01", "Medical devices", "820.30(g)", ""])
+        writer.writerow(["Example Supply", "2025-09-30", "Medical devices", "820.30(g)", "Earlier quarter"])
+
+    assert main([
+        "search", "--input", str(source), "--company", "Device", "--cfr", "820.30(g)",
+        "--category", "Medical devices", "--start", "2025-10-01",
+    ]) == 0
+    result = capsys.readouterr()
+    assert "Example Device, Ltd." in result.out
+    assert "Example Supply" not in result.out
+    assert "Matched 1 of 2 letters." in result.out
+
+
+def test_search_xlsx_links_a_spaced_source_url_header(tmp_path):
+    source = tmp_path / "supplier-index.csv"
+    source.write_text(
+        "company,letter_date,category,cfr,Source URL,Audit Note\n"
+        "Example Device,2025-10-01,Medical devices,820.30(g),https://example.org/letters/1,Check evidence\n"
+    )
+    destination = tmp_path / "handoff.xlsx"
+
+    assert main(["search", "--input", str(source), "--output", str(destination)]) == 0
+
+    namespace = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    with ZipFile(destination) as workbook:
+        sheet = ElementTree.fromstring(workbook.read("xl/worksheets/sheet1.xml"))
+        assert sheet.findtext(".//s:c[@r='E1']/s:is/s:t", namespaces=namespace) == "source url"
+        assert sheet.findtext(".//s:c[@r='F2']/s:is/s:t", namespaces=namespace) == "Check evidence"
+        links = sheet.findall(".//s:hyperlink", namespace)
+        assert [link.get("ref") for link in links] == ["E2"]
+        relationships = ElementTree.fromstring(workbook.read("xl/worksheets/_rels/sheet1.xml.rels"))
+        assert [item.get("Target") for item in relationships] == ["https://example.org/letters/1"]
 
 
 def test_search_xlsx_preserves_ids_citations_and_formula_like_text(tmp_path):
@@ -391,6 +437,11 @@ def test_search_ignores_blank_citation_list_items_and_keeps_original_cell(tmp_pa
             b"Cedar Inlet,2026-01-01,Drugs\n",
             "line 3, column 'cfr'",
             "Use an empty cell for a missing value",
+        ),
+        (
+            b"Cedar Inlet,2025-10-02 00:00:00,Drugs,1271.10\n",
+            "line 3, column 'letter_date'",
+            "Remove the time and enter a calendar date as YYYY-MM-DD",
         ),
     ],
 )

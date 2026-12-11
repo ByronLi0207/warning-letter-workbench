@@ -290,7 +290,7 @@ A run with some successful letters can publish despite individual bad links. The
 
 Search a built bundle such as `build` or `build/targets`, or pass a letters CSV directly. This example combines filters on fictional records.
 
-Use a UTF-8 CSV with `company`, `letter_date`, `category`, and `cfr` headers. Write dates as `YYYY-MM-DD`, separate CFR citations with `|`, and quote cells that contain commas. Leave missing values blank and keep the column separators.
+Use a comma-delimited UTF-8 CSV with `company`, `letter_date`, `category`, and `cfr` headers. `Company Name`, `Issue Date`, `Product Category`, and `CFR Citations` also work. Export issue dates as `YYYY-MM-DD` without a time, separate CFR citations with `|`, and quote cells that contain commas. Leave missing values blank and keep the column separators.
 
 ```sh
 uv run docai search --input examples/warning-letters.csv --company "Cedar Inlet" \
@@ -298,11 +298,11 @@ uv run docai search --input examples/warning-letters.csv --company "Cedar Inlet"
   --start 2025-01-01 --end 2025-03-31
 ```
 
-Company text matches anywhere in the name, category names match exactly, and both ignore case. Dates include both endpoints. A CFR part matches sections in that part. Use each search option once.
+Company text matches anywhere in the name, category names match exactly, and both ignore case. Dates include both endpoints. A date filter excludes rows with a blank issue date. A CFR part matches sections in that part. Use each search option once.
 
-A subsection query checks each letter's citations. The built `letters.csv` retains full section and subsection numbers written with Title 21 CFR. If the CSV has only a section number for a letter, the search lists it as `subsection unknown` for review. The match count includes confirmed citations. Check the original letter for shorthand citations.
+A subsection query checks each letter's citations. The built `letters.csv` retains full section and subsection numbers written with Title 21 CFR. If the CSV has only a section number for a letter, the search lists it as `subsection unknown` for review. The printed match count covers confirmed citations only. Check the original letter for shorthand citations.
 
-Add `--output matches.csv` or `--output matches.xlsx` to export all source columns. The XLSX file makes HTTPS addresses in `source_url` clickable. When there are candidates to review, the export adds a CFR match status column.
+Add `--output matches.csv` or `--output matches.xlsx` to export all source columns. The XLSX file makes HTTPS addresses in `source_url` or `Source URL` clickable. When there are candidates to review, the export includes them and marks rows as `matched` or `subsection unknown` in a CFR match status column.
 
 ## Check extraction scores
 
