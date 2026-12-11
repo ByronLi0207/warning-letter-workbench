@@ -47,3 +47,4 @@ This set reflects one FDA announcement. It cannot show how often the issue
 occurs across manufacturers or whether a firm later corrected the findings.
 
 Another worked case: [FDA warning letters on contaminated eye drops](case-eye-drops.md).
+See how a retail team can [screen CPSC recall notices](case-cpsc-recalls.md).

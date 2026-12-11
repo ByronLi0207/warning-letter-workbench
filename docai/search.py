@@ -14,6 +14,7 @@ from datetime import date
 from itertools import chain
 from pathlib import Path
 from textwrap import wrap
+from urllib.parse import urlsplit
 
 from .bundle import pin_bundle
 from .export import _write_csv, csv_filter_text
@@ -131,8 +132,22 @@ def _wrapped_lines(text: str, width: int) -> int:
     return sum(max(1, len(wrap(line, width=max(1, int(width * 0.83))))) for line in text.split("\n"))
 
 
+def _is_xlsx_https_link(value: str) -> bool:
+    if re.search(r"[\s\\\x00-\x1f\x7f]", value):
+        return False
+    try:
+        url = urlsplit(value)
+    except ValueError:
+        return False
+    if url.scheme != "https" or not url.hostname or url.username is not None:
+        return False
+    # Excel limits the address and the fragment separately, in UTF-16 units.
+    return all(len(part.encode("utf-16-le")) <= 2 * 2079 for part in value.split("#", 1))
+
+
 def _write_xlsx(path: Path, source: Path, header_line: int, headers: list[str], matches, *,
-                links=(), dates=(), notes=(), layout=False, preamble=(), locations=None, link_labels=None) -> None:
+                links=(), dates=(), notes=(), layout=False, preamble=(), locations=None, link_labels=None,
+                https_links=()) -> None:
     from xlsxwriter import Workbook
     from xlsxwriter.exceptions import XlsxWriterException
 
@@ -171,6 +186,7 @@ def _write_xlsx(path: Path, source: Path, header_line: int, headers: list[str], 
                 sheet.repeat_rows(header_index)
                 sheet.freeze_panes(header_index + 1, 0)
             rows = chain(((header_line, headers),), ((line, row.values()) for line, row in matches))
+            link_count = 0
             for index, (line, cells) in enumerate(rows):
                 row_index = header_index + index
                 row_lines = 1
@@ -178,13 +194,17 @@ def _write_xlsx(path: Path, source: Path, header_line: int, headers: list[str], 
                     if value is None:
                         continue
                     header = headers[column]
-                    is_link = index and value and header in links
+                    is_link = index and value and (
+                        header in links
+                        or (header in https_links and link_count < 65_530 and _is_xlsx_https_link(value))
+                    )
                     display = link_labels.get(header, value) if is_link else value
                     if layout and isinstance(display, str):
                         row_lines = max(row_lines, _wrapped_lines(display, widths[column]))
                     if is_link:
                         status = sheet.write_url(row_index, column, value, url_format,
                                                  string=display if layout or header in link_labels else None)
+                        link_count += 1
                     elif index and header in dates and value >= "1900-01-01":
                         status = sheet.write_datetime(row_index, column, date.fromisoformat(value), date_format)
                     elif isinstance(value, int):
@@ -290,7 +310,7 @@ def search_letters(args: Namespace) -> int:
         with tempfile.TemporaryDirectory(prefix=".docai-search-", dir=output.parent) as temporary:
             staged = Path(temporary) / output.name
             if suffix == ".xlsx":
-                _write_xlsx(staged, source, header_line, headers, matches)
+                _write_xlsx(staged, source, header_line, headers, matches, https_links=("source_url",))
             else:
                 _write_csv(staged, headers, (row.values() for _, row in matches))
             staged.replace(output)

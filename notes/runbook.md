@@ -302,7 +302,7 @@ Company text matches anywhere in the name, category names match exactly, and bot
 
 A subsection query checks each letter's citations. The built `letters.csv` retains full section and subsection numbers written with Title 21 CFR. If the CSV has only a section number for a letter, the search lists it as `subsection unknown` for review. The match count includes confirmed citations. Check the original letter for shorthand citations.
 
-Add `--output matches.csv` or `--output matches.xlsx` to export all source columns. When there are candidates to review, the export adds a CFR match status column.
+Add `--output matches.csv` or `--output matches.xlsx` to export all source columns. The XLSX file makes HTTPS addresses in `source_url` clickable. When there are candidates to review, the export adds a CFR match status column.
 
 ## Check extraction scores
 

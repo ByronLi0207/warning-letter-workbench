@@ -230,6 +230,39 @@ def test_search_xlsx_preserves_ids_citations_and_formula_like_text(tmp_path):
         assert cell.findtext("s:is/s:t", namespaces=namespace) == expected
 
 
+def test_search_xlsx_links_https_sources_and_keeps_other_values_as_text(tmp_path):
+    source = tmp_path / "notices.csv"
+    link = "https://example.org/notices/001?ref=qa"
+    sources = [
+        link, "urn:docai:source:002", "file:///share/report.xlsx", "=A1",
+        "https://[", "https://example.org/" + "x" * 2079,
+    ]
+    with source.open("w", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["company", "letter_date", "category", "cfr", "source_url", "reference"])
+        for url in sources:
+            writer.writerow(["Example Supply", "2025-10-02", "Refund", "", url, link])
+    destination = tmp_path / "handoff.xlsx"
+
+    assert main(["search", "--input", str(source), "--output", str(destination)]) == 0
+
+    namespace = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    with ZipFile(destination) as workbook:
+        sheet = ElementTree.fromstring(workbook.read("xl/worksheets/sheet1.xml"))
+        relationships = ElementTree.fromstring(workbook.read("xl/worksheets/_rels/sheet1.xml.rels"))
+
+    hyperlinks = sheet.findall(".//s:hyperlink", namespace)
+    assert [item.attrib["ref"] for item in hyperlinks] == ["E2"]
+    relationship_id = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+    assert [(item.attrib["Id"], item.attrib["Target"], item.attrib["TargetMode"]) for item in relationships] == [
+        (hyperlinks[0].attrib[relationship_id], link, "External"),
+    ]
+    for row, url in enumerate(sources, 2):
+        cell = sheet.find(f".//s:c[@r='E{row}']", namespace)
+        assert cell.findtext("s:is/s:t", namespaces=namespace) == url
+        assert cell.find("s:f", namespace) is None
+
+
 def test_search_csv_escapes_formula_like_text(tmp_path):
     source = tmp_path / "letters.csv"
     source.write_text("company,letter_date,category,cfr\n=A1,2026-01-01,Drugs,1271.10\n")
