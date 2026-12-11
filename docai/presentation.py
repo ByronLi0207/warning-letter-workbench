@@ -426,17 +426,9 @@ def render_report(
     coverage = "Partial month. " if selected and not summary["report_month_complete"] else ""
     focus_count = summary["report_count"]
     focus = f"{coverage}{_count(focus_count, 'letter')} in the snapshot with this issue month."
-    if summary["previous_month_count"] is not None:
-        focus += f" The preceding month had {summary['previous_month_count']:,}."
     if summary["report_month_categories"]:
         category, count = summary["report_month_categories"][0]
         focus += f" Leading extracted category was {escape(category)} ({count:,} of {focus_count:,} letters)."
-    if summary["latest_empty_complete_month"]:
-        empty_month = _month_title(summary["latest_empty_complete_month"])
-        if end and end[:7] == summary["latest_empty_complete_month"]:
-            focus += f" {empty_month} ends the observation window with zero sampled letters."
-        else:
-            focus += f" The latest complete month, {empty_month}, had zero sampled letters."
     if not selected:
         focus = "A dated snapshot is needed to calculate a monthly count."
     category_ranking = ", ".join(
@@ -464,8 +456,9 @@ def render_report(
         _paragraph("* Partial calendar year. A dash marks a month outside the window. Zero means the sample contains no letters with that issue month.", "Note"),
         _paragraph(f"The most frequent extracted categories were {category_ranking}." if category_ranking else "No categories were extracted."),
         _paragraph(
-            "Use these counts to describe the collected sample. Publication delays, collection scope and "
-            "extraction errors can affect which letters and fields appear here.",
+            "Monthly counts describe the collected sample. Sampling variation limits comparisons of FDA "
+            "activity across months. Publication delays may leave recent issue months underrepresented. "
+            "Collection scope and extraction errors can affect which letters and fields appear here.",
             "Note",
         ),
         PageBreak(),

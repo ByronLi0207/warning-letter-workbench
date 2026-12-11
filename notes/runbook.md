@@ -312,10 +312,13 @@ The scores use provisional reference labels for 64 letters. Violation themes are
 | --- | ---: | ---: |
 | Company, issue date, issuing office | 100.0% | 100.0% |
 | Product category | 92.2% | 92.2% |
+| FDA product heading (category baseline) | 90.6% | 90.6% |
 | 21 CFR citations | 100.0% | 99.6% |
 | Violation themes | 90.2% | 70.0% |
 
-The first row compares extracted values with the company, issue date and issuing office listed by FDA. The theme scores count individual labels. The complete theme set matched on 11 of 64 letters (17.2%).
+The first row compares extracted values with the company, issue date and issuing office listed by FDA. The extractor matched 59 of 64 category labels and the FDA heading matched 58 of 64. The extractor alone was correct on one letter (two-sided exact McNemar p = 1.0).
+
+The theme scores count individual labels. The complete theme set matched on 11 of 64 letters (17.2%). The lowest recalls were Other (0/1, 0.0%), Product safety (2/15, 13.3%), Recordkeeping (3/15, 20.0%) and Reporting or registration (7/25, 28.0%).
 
 Run evaluation after the demo:
 

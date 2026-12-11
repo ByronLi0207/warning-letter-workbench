@@ -174,6 +174,22 @@ def test_report_is_a_reproducible_pdf(archive, tmp_path):
     assert "4 of 1,875 FDA archive entries in this period" in first_page
 
 
+def test_report_monthly_focus_describes_only_the_selected_month(archive, tmp_path):
+    records, manifest = archive
+    manifest["end_date"] = "2025-03-31"
+    output = tmp_path / "monthly-focus.pdf"
+    render_report(records[:-1], manifest, output)
+
+    text = " ".join(PdfReader(output).pages[0].extract_text().split())
+    focus = text.split("Monthly focus", 1)[1].split("Sample counts by calendar month", 1)[0]
+    assert "Feb 2025 2 letters in the snapshot with this issue month." in focus
+    assert "The preceding month" not in focus
+    assert "Mar 2025" not in focus
+    assert "Zero means the sample contains no letters with that issue month." in text
+    assert "Sampling variation limits comparisons of FDA activity across months." in text
+    assert "Publication delays may leave recent issue months underrepresented." in text
+
+
 @pytest.mark.parametrize(("topic_review", "decisions", "outstanding"), [
     ("all", ("accept", "escalate", None, "correct"), 2),
     ("all", ("accept", "correct", "accept", "correct"), 0),
