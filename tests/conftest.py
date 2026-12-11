@@ -4,6 +4,8 @@ import json
 
 import pytest
 
+from docai import source
+
 
 @pytest.fixture
 def reviewed_names_file(tmp_path):
@@ -20,3 +22,9 @@ def reviewed_names_file(tmp_path):
         return path
 
     return write
+
+
+@pytest.fixture(autouse=True)
+def isolated_fda_pacing(tmp_path, monkeypatch):
+    """Keep crawl pacing state out of the checkout so runs cannot affect each other."""
+    monkeypatch.setattr(source, "_default_pacing_dir", lambda: tmp_path / "fda-hosts")

@@ -195,6 +195,22 @@ def test_search_reports_csv_line_and_column_without_replacing_export(tmp_path, c
     assert destination.read_bytes() == b"previous export\n"
 
 
+def test_search_reports_all_missing_required_columns(tmp_path, capsys):
+    source = tmp_path / "supplier-review.csv"
+    source.write_bytes(b"\xef\xbb\xbf\r\n Company ,Issue Date,Reference\r\n")
+
+    with pytest.raises(SystemExit) as terminated:
+        main(["search", "--input", str(source)])
+
+    assert terminated.value.code == 1
+    result = capsys.readouterr()
+    assert result.out == ""
+    assert result.err.splitlines() == [
+        "docai: supplier-review.csv: line 2: missing required columns 'letter_date', 'category', 'cfr'. "
+        "Rename the corresponding columns or add them to the comma-separated header."
+    ]
+
+
 def test_search_xlsx_preserves_ids_citations_and_formula_like_text(tmp_path):
     source = tmp_path / "letters.csv"
     source.write_text("id,company,letter_date,category,cfr\n0001,=A1,2026-01-01,Drugs,1271.10\n")

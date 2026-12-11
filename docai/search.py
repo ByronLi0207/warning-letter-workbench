@@ -95,11 +95,17 @@ def _headers(path: Path, line: int, cells: list[str]) -> list[str]:
         if name in seen:
             raise ValueError(f"{where}: duplicate column name {name!r}. Give each column a unique name.")
         seen.add(name)
-    for name in REQUIRED_COLUMNS:
-        if name not in seen:
-            raise ValueError(
-                f"{path.name}: line {line}, column {name!r}: required column is missing. Add it to the header."
-            )
+    missing = [name for name in REQUIRED_COLUMNS if name not in seen]
+    if len(missing) == 1:
+        raise ValueError(
+            f"{path.name}: line {line}, column {missing[0]!r}: required column is missing. Add it to the header."
+        )
+    if missing:
+        names = ", ".join(repr(name) for name in missing)
+        raise ValueError(
+            f"{path.name}: line {line}: missing required columns {names}. "
+            "Rename the corresponding columns or add them to the comma-separated header."
+        )
     return headers
 
 

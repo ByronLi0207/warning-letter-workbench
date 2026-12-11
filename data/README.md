@@ -22,11 +22,7 @@ The redaction policy removes detected phone numbers, response contact details, a
 
 The frozen update protects 68 frame records, including five acquired records and two reference records. The privacy review screened recipient labels and text across all 119 acquired letters using a local name-candidate sweep and contextual checks of titles, roles and trade names. Redactions preserve paragraph positions and reference membership. A direct-link record's `source_sha256` hashes the original FDA response. A protected record's `source_sha256` hashes its redacted public record. The protected digest uses UTF-8 text with the domain line `sha256-public-source-record-v1` and one newline followed by JSON of the record with the `source_sha256` field removed, keys sorted, Unicode preserved, and compact separators. The original response and its digest stay in the private collection workspace.
 
-The retained metadata and excerpts can support reidentification from other copies of the FDA archive. The collector and release auditor both apply contextual indicators. For a source refresh and prepublication audit, pass `--reviewed-names` with the path to the private reviewed-name JSON. The offline demo and public CI use the frozen redacted records and the public contextual checks.
-
-Keep the reviewed-name JSON beside the source cache, outside the release tree, with owner-only permissions. It holds a random 32-byte `key` and a nonempty list of `fingerprints`, both encoded as 64-character hex values. A fingerprint is HMAC-SHA-256 of the raw SHA-256 digest of the normalized spelling, under the private key. Normalize spellings by case-folding each of two to six letter tokens and joining them with one space before UTF-8 encoding. Keep the key and matching data in the collection workspace. Each refreshed release needs a source-level privacy check.
-
-The pre-redaction collection history retains personal details. Audit the full publication checkout before release. The private cache and canonical mapping stay with the collection workspace. [Release procedure](../notes/runbook.md#prepare-a-public-release)
+The published details and excerpts can still identify individuals when compared with other copies of the FDA archive. Maintainers can follow the [release procedure](../notes/runbook.md#prepare-a-public-release) for checks before publishing a refresh.
 
 ## Reuse and attribution
 

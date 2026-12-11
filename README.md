@@ -33,7 +33,7 @@ Wrote matches.xlsx.
 
 | Task | Command | Instructions |
 | --- | --- | --- |
-| Export letters posted in a week | `uv run docai posted --input examples/fda-posted-example.csv --start 2026-12-02 --end 2026-12-08 --output build/posted-week-readme.csv` | [Prepare a saved FDA list](notes/runbook.md#prepare-a-saved-fda-list) |
+| Export letters posted in a week | `uv run docai posted --input examples/fda-posted-example.csv --start 2026-12-02 --end 2026-12-08 --output build/posted-week-readme.csv` | [Make a posting-date handoff](notes/runbook.md#make-a-posting-date-handoff) |
 | Collect letters by issue date | `uv run docai collect --start 2026-10-01 --end 2026-11-30 --limit 2` | [Date range](notes/runbook.md#collect-letters-by-date) |
 | Collect the infant formula case letters | `uv run docai collect --urls examples/infant-formula-urls.txt` | [Real-data case](docs/case-infant-formula.md) |
 
