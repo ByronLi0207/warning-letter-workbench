@@ -118,6 +118,28 @@ def test_posted_recognizes_tracker_headers(tmp_path, index, alias):
     assert row["Posting Lag (days)"] == "3"
 
 
+@pytest.mark.parametrize(("label", "alias", "expected"), [
+    ("Posted Date", "Date Posted", "2026-12-03"),
+    ("Letter Issue Date", "Date Issued", "2026-11-30"),
+    ("Warning Letter URL", "Warning Letter Link", "https://example.org/letter/001"),
+])
+@pytest.mark.parametrize("alias_first", [False, True])
+def test_posted_prefers_standard_headers_to_tracker_aliases(tmp_path, label, alias, expected, alias_first):
+    source = tmp_path / "tracker.csv"
+    output = tmp_path / "handoff.csv"
+    headers = list(HEADERS)
+    cells = ["2026-12-03", "2026-11-30", "Example Lab", "", "", "", "", "https://example.org/letter/001"]
+    position = 0 if alias_first else len(headers)
+    headers.insert(position, alias)
+    cells.insert(position, "see list")
+    write_input(source, [headers, cells])
+
+    assert main(command(source, output)) == 0
+    with output.open(encoding="utf-8-sig", newline="") as handle:
+        [row] = csv.DictReader(handle)
+    assert row[label] == expected
+
+
 def test_posted_ignores_leading_empty_spreadsheet_rows(tmp_path, capsys):
     source = tmp_path / "tracker.csv"
     output = tmp_path / "handoff.csv"

@@ -17,12 +17,12 @@ from .source import ORIGIN, read_saved_archive_page, read_saved_archive_response
 
 
 INPUT_COLUMNS = {
-    "Posted Date": ("posting date", "date posted"),
-    "Letter Issue Date": ("letter date", "issue date", "date issued"),
+    "Posted Date": ("posting date",),
+    "Letter Issue Date": ("letter date", "issue date"),
     "Company Name": ("company",),
     "Issuing Office": ("office",),
     "Subject": (),
-    "Warning Letter URL": ("source url", "letter url", "original letter url", "warning letter link"),
+    "Warning Letter URL": ("source url", "letter url", "original letter url"),
     "Response Letter URL": ("response letter", "response url"),
     "Closeout Letter URL": ("closeout letter", "closeout url"),
 }
@@ -38,13 +38,22 @@ HEADER_NAMES = {
     for label, aliases in INPUT_COLUMNS.items()
     for name in (label.casefold(), *aliases)
 }
+TRACKER_HEADER_FALLBACKS = {
+    "date posted": "Posted Date",
+    "date issued": "Letter Issue Date",
+    "warning letter link": "Warning Letter URL",
+}
 
 
 def _header_columns(source: Path, line: int, headers: list[str]) -> dict[str, int]:
+    normalized_headers = [" ".join(_normalized(header).replace("_", " ").split()) for header in headers]
+    header_names = HEADER_NAMES | {
+        alias: label for alias, label in TRACKER_HEADER_FALLBACKS.items()
+        if label.casefold() not in normalized_headers
+    }
     columns = {}
-    for index, header in enumerate(headers):
-        name = " ".join(_normalized(header).replace("_", " ").split())
-        label = HEADER_NAMES.get(name)
+    for index, name in enumerate(normalized_headers):
+        label = header_names.get(name)
         if label is None:
             continue
         if label in columns:
