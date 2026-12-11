@@ -426,16 +426,6 @@ def _extract_category(
     return winner, confidence, evidence[:4], False
 
 
-def extract_category(
-    paragraphs: list[str], subject: str, office: str, citations: list[str], fda_product: str = ""
-) -> tuple[str, float, list[str]]:
-    """Propose a primary category and show the product evidence used."""
-    category, confidence, evidence, _ = _extract_category(
-        paragraphs, subject, office, citations, fda_product,
-    )
-    return category, confidence, evidence
-
-
 def extract_topics(paragraphs: list[str], subject: str) -> tuple[list[str], list[str]]:
     """Match allegation phrases in context and attach one evidence item per label."""
     entries = [(0, _text(subject))] + [

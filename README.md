@@ -41,7 +41,7 @@ The [usage guide](notes/runbook.md) has full commands and example output.
 
 ## Limits
 
-See the [sample limits and privacy notes](notes/limitations.md).
+See the [sample limits and privacy notes](notes/runbook.md#known-limitations).
 
 Extraction accuracy was measured on 64 letters with reference labels. The labels were produced with AI assistance and checked against the source text; they have not had an independent human review. [Accuracy figures](notes/runbook.md#check-extraction-scores)
 

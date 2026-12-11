@@ -154,26 +154,19 @@ def test_build_keeps_explicit_title_21_subsections_searchable(tmp_path, capsys):
     assert record["fields"]["cfr"]["value"] == ["106.55"]
 
 
-def test_build_rejects_manifest_count_mismatch(tmp_path, capsys):
+@pytest.mark.parametrize(("metadata", "message"), [
+    pytest.param({"documents": 2}, "snapshot count disagrees", id="count"),
+    pytest.param({"snapshot_sha256": "0" * 64}, "snapshot digest disagrees", id="digest"),
+])
+def test_build_rejects_snapshot_manifest_mismatch(tmp_path, capsys, metadata, message):
     source = tmp_path / "source.jsonl"
     manifest = tmp_path / "manifest.json"
     source.write_text("{}\n")
-    manifest.write_text('{"documents": 2}')
+    manifest.write_text(json.dumps(metadata))
     with pytest.raises(SystemExit) as terminated:
         main(["build", "--input", str(source), "--manifest", str(manifest)])
     assert terminated.value.code == 1
-    assert "snapshot count disagrees" in capsys.readouterr().err
-
-
-def test_build_rejects_a_changed_snapshot(tmp_path, capsys):
-    source = tmp_path / "source.jsonl"
-    manifest = tmp_path / "manifest.json"
-    source.write_text("{}\n")
-    manifest.write_text(json.dumps({"snapshot_sha256": "0" * 64}))
-    with pytest.raises(SystemExit) as terminated:
-        main(["build", "--input", str(source), "--manifest", str(manifest)])
-    assert terminated.value.code == 1
-    assert "snapshot digest disagrees" in capsys.readouterr().err
+    assert message in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(("contents", "location", "repair"), [

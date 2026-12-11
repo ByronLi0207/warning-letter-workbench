@@ -225,7 +225,7 @@ Add `--output matches.csv` or `--output matches.xlsx` to export all source colum
 
 ## Check extraction scores
 
-Measured on 64 letters with reference labels. The labels were produced with AI assistance and checked against the source text; they have not had an independent human review.
+The 64 reference labels are provisional. [Evaluation method](../eval/README.md)
 
 | Field | Precision | Recall |
 | --- | ---: | ---: |
@@ -234,7 +234,7 @@ Measured on 64 letters with reference labels. The labels were produced with AI a
 | 21 CFR citations | 100.0% | 99.6% |
 | Violation themes | 88.0% | 70.0% |
 
-The first row measures values copied from FDA metadata. The theme scores count individual labels. The complete theme set matched on 11 of 64 letters (17.2%). Every theme field goes to the review queue by default. [Evaluation method](../eval/README.md)
+The first row measures values copied from FDA metadata. The theme scores count individual labels. The complete theme set matched on 11 of 64 letters (17.2%). Every theme field goes to the review queue by default.
 
 Run evaluation after the demo:
 
@@ -242,20 +242,7 @@ Run evaluation after the demo:
 uv run docai evaluate --source data/fda_letters.jsonl
 ```
 
-The output starts with the field scores.
-
-```text
-Comparison with 64 provisional references
-Field          Precision   Recall    Exact   Routed    TP/FP/FN
-company           100.0%   100.0%   100.0%     0.0%      64/0/0
-letter_date       100.0%   100.0%   100.0%     0.0%      64/0/0
-office            100.0%   100.0%   100.0%     0.0%      64/0/0
-category           92.2%    92.2%    92.2%    10.9%      59/5/5
-cfr               100.0%    99.6%    98.4%    15.6%     243/0/1
-topics             88.0%    70.0%    17.2%   100.0%   147/20/63
-```
-
-It also reports review coverage, a product-header baseline and recall for each theme.
+The output also includes exact-match rates, review coverage, a product-header baseline and recall for each theme. Add `--output build/metrics.json` to save the full results as JSON.
 
 ## Serve a public generation locally
 
@@ -338,3 +325,15 @@ The audit checks the tracked tree, rebuilt bundle, screenshot text and all reach
 | An issue date appears missing | Check the index manifest and the letter issue date. An FDA posting date can be later. |
 | A downloaded PDF has no updated month | Build with the new manifest and pass the target `--report-month`. |
 | A letter seems under-labeled | Check the source and log a correction. Re-run evaluation on unseen labels before changing the rules. |
+
+## Known limitations
+
+- **Sampling and reporting.** These results describe the frozen sample from the observed FDA archive frame. Posting lags, live index pagination, acquisition failures and reliance on available HTML bodies affect coverage. Monthly counts give volume within the sample.
+- **Issue-date framing.** A source warning letter reflects FDA allegations at the date of issue. Responses, corrections, amendments and closeouts can change its status. A warning letter count has no inspected-firm denominator.
+- **Source formats.** The collector parses public FDA HTML. Scanned attachments, image-only letters, tables with nonstandard layout and future template changes can leave values or evidence incomplete.
+- **Product classification.** The category field assigns one primary label. Multi-product and marketing-claim letters can support several interpretations.
+- **Citations.** The extractor preserves Title 21 parts and sections, rolls up subsections and skips broad ranges beyond their stated endpoints. An isolated shortened reference can be ambiguous. A reference can define a term, explain jurisdiction, or support an allegation, so counts need that context.
+- **Themes.** Topic rules can miss paraphrases or attribute standard language to a finding. Evidence snippets provide context for triage. A field can require review even when its empty value is correct.
+- **Confidence and evaluation.** All theme fields enter the default queue. Category and CFR disagreements can still pass the confidence cutoff. Metadata fidelity is measured against published metadata. Revised rules are measured on the same reference set used for the first release. An independent human and template-separated evaluation is pending.
+- **Review state.** The dashboard serves a static snapshot. The decision importer writes a separate audit overlay matched to the record ID, response digest, field and extraction fingerprint.
+- **Source privacy.** Recognized personal names and contact patterns are redacted. Five letters appear under aliases without FDA links. Finding the originals requires an authorized private map. Protected FDA links, canonical sample ranks and raw-response digests stay private. Published dates and retained passages can still permit linkage. Refreshes require another source-level privacy check.
