@@ -1,0 +1,3 @@
+id,source_sha256,field,decision,corrected_value,reviewer,reviewed_at,extraction_fingerprint,review_rationale,review_reference
+d7c0e4d416f9712f,6597ab080c1a57da6003cd691275ef3ca781e10ab62ec01947052d4bd6058e78,topics,accept,,LAB-QS-01,2026-12-08T15:00:00Z,v1:40d0b7829d7e605f72c848e2652be4bf13bcef7020de4f3f485d8131cc7dd9e6,Use the complete testing records passage in training.,Paragraph 15
+24fa124c13e72522,f184ec3dbb3c19d3b4baa08cb6099cf7bbf5aba39552f4c52ffb1cd72cb5875c,topics,escalate,,LAB-QS-02,2026-12-08T16:00:00Z,v1:d98d334beb557df28de9c65e317d1b90fe2922498855aaf8582ece9556187bd0,Ask the training lead to check label scope against the findings.,FDA subject and findings

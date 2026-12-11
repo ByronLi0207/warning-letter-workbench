@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unicodedata
 from argparse import Namespace
+from collections import defaultdict
 from collections.abc import Iterable
 from contextlib import closing
 from datetime import date
@@ -75,8 +76,9 @@ def _supplier_key(value: str) -> tuple[str, ...]:
 def _citation(value: str, location: str) -> str:
     citation = re.sub(r"^(?:21\s*)?c\.?\s*f\.?\s*r\.?\s*", "", unicodedata.normalize("NFKC", value).strip().lower())
     citation = re.sub(r"^[\s,:]*(?:parts?|sections?|§{1,2})\s*", "", citation)
+    split_digits = re.search(r"[0-9]\s+[0-9]", citation)
     citation = re.sub(r"\s+", "", citation)
-    if not CFR_NUMBER.fullmatch(citation):
+    if split_digits or not CFR_NUMBER.fullmatch(citation):
         raise ValueError(f"{location}: expected a 21 CFR part or section such as 1271.10, got {value!r}.")
     return citation.replace(",", "")
 
@@ -306,8 +308,18 @@ def _export_search(output, source, header_line, headers, matches, *, https_links
         staged.replace(output)
 
 
+def _unused_supplier_header(name: str, keys: set[str]) -> str:
+    header = name
+    suffix = 2
+    while header.casefold() in keys:
+        header = f"{name}_{suffix}"
+        suffix += 1
+    keys.add(header.casefold())
+    return header
+
+
 def _screen_suppliers(path: Path, output: Path | None, company_statuses: dict[tuple[str, ...], str],
-                      letter_count: int) -> None:
+                      letter_count: int, *, evidence=None) -> None:
     with closing(_csv_rows(path)) as rows:
         header_line, headers = next(rows, (1, []))
         keys = _checked_headers(path, header_line, headers)
@@ -327,14 +339,18 @@ def _screen_suppliers(path: Path, output: Path | None, company_statuses: dict[tu
                 raise ValueError(f"{path.name}: line {header_line}, column 'company': missing supplier name column. "
                                  "Use 'company', 'Company Name', 'Supplier Name', or 'Vendor Name'.")
             index = aliases[0]
-        status_column = "match"
-        suffix = 2
-        while status_column in keys:
-            status_column = f"match_{suffix}"
-            suffix += 1
-        output_headers = [*headers, status_column]
+        used_headers = set(keys)
+        status_column = _unused_supplier_header("match", used_headers)
+        evidence_columns = []
+        if evidence is not None:
+            evidence_columns = [
+                _unused_supplier_header(name, used_headers)
+                for name in ("Letter Company", "Letter Issue Date", "Warning Letter URL")
+            ]
+        output_headers = [*headers, status_column, *evidence_columns]
         screened = []
         matched = 0
+        supplier_count = 0
         selected_header = headers[index].strip()
         for line, cells in rows:
             if not any(cell.strip() for cell in cells):
@@ -345,17 +361,24 @@ def _screen_suppliers(path: Path, output: Path | None, company_statuses: dict[tu
                 raise ValueError(f"{path.name}: line {line}, column {selected_header!r}: enter a supplier name.")
             status = company_statuses.get(key, "no match")
             matched += status == "match"
-            screened.append((line, dict(zip(output_headers, [*cells, status]))))
+            supplier_count += 1
+            if evidence is None:
+                screened.append((line, dict(zip(output_headers, [*cells, status]))))
+            else:
+                for entry in evidence.get(key, [(status, "", "", "")]):
+                    screened.append((line, dict(zip(output_headers, [*cells, *entry]))))
     if output:
-        _export_search(output, path, header_line, output_headers, screened)
+        _export_search(output, path, header_line, output_headers, screened, https_links=evidence_columns[-1:])
     else:
         _print_table((" ".join(selected_header.split()), status_column),
                      ((row[headers[index]], row[status_column]) for _, row in screened))
     print(f"Using supplier column {selected_header!r}.")
-    print(f"Matched {matched} of {len(screened)} suppliers against {letter_count} letters.")
+    print(f"Matched {matched} of {supplier_count} suppliers against {letter_count} letters.")
 
 
 def search_letters(args: Namespace) -> int:
+    if args.supplier_evidence and (not args.companies or not args.output):
+        raise ValueError("--supplier-evidence requires both --companies and --output.")
     company, category = _normalized(args.company or ""), _normalized(args.category or "")
     company_words = " ".join(_company_words(company))
     citation = _citation(args.cfr, "--cfr") if args.cfr is not None else ""
@@ -398,7 +421,7 @@ def search_letters(args: Namespace) -> int:
             issued = _issue_date(raw_date, f"{where} {date_column!r}") if raw_date else None
             citations = [
                 _citation(value, f"{where} {cfr_column!r}")
-                for value in csv_filter_text(row[cfr_column]).split("|") if value.strip()
+                for value in re.split(r"[|;]", csv_filter_text(row[cfr_column])) if value.strip()
             ]
             if company and company not in _normalized(csv_filter_text(row[company_column])):
                 name_words = " ".join(_company_words(csv_filter_text(row[company_column])))
@@ -431,13 +454,20 @@ def search_letters(args: Namespace) -> int:
             row[status_column] = "subsection unknown"
         matches.extend(candidates)
     if args.companies:
-        company_statuses = {
-            _supplier_key(csv_filter_text(row[company_column])): "subsection unknown" for _, row in candidates
-        }
-        company_statuses.update(
-            (_supplier_key(csv_filter_text(row[company_column])), "match") for _, row in matches
-        )
-        _screen_suppliers(args.companies, output, company_statuses, total)
+        company_statuses = {}
+        evidence = defaultdict(list) if args.supplier_evidence else None
+        for status, letter_rows in (("subsection unknown", candidates), ("match", matches)):
+            for _, row in letter_rows:
+                name = csv_filter_text(row[company_column])
+                key = _supplier_key(name)
+                company_statuses[key] = status
+                if evidence is not None:
+                    issue_date = csv_filter_text(row[date_column]).strip()
+                    evidence[key].append((status, name, issue_date, row.get(columns.get("source_url", ""), "")))
+        if evidence is not None:
+            for entries in evidence.values():
+                entries.sort(key=lambda entry: entry[2], reverse=True)
+        _screen_suppliers(args.companies, output, company_statuses, total, evidence=evidence)
     else:
         matches.sort(key=lambda match: (csv_filter_text(match[1][date_column]).strip(), -match[0]), reverse=True)
         if output:

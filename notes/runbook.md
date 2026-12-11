@@ -308,7 +308,7 @@ A run with some successful letters can publish despite individual bad links. The
 
 Omit `--input` to search the included FDA archive snapshot by company, issue date, or CFR citation. Use `--input build` to search the demo sample for evidence passages, or pass your own letters CSV as in this example.
 
-Use a comma-delimited UTF-8 CSV with `company`, `letter_date`, `category`, and `cfr` headers. `Company Name`, `Issue Date`, `Product Category`, and `CFR Citations` also work. Export issue dates as `YYYY-MM-DD` without a time, separate CFR citations with `|`, and quote cells that contain commas. Leave missing values blank and keep the column separators.
+Use a comma-delimited UTF-8 CSV with `company`, `letter_date`, `category`, and `cfr` headers. `Company Name`, `Issue Date`, `Product Category`, and `CFR Citations` also work when their standard headers are absent. Export issue dates as `YYYY-MM-DD` without a time, separate CFR citations within a cell with `|` or `;`, and quote cells that contain commas. Use a period in section numbers and keep adjacent digits together. Leave missing values blank and keep the column separators.
 
 ```sh
 uv run docai search --input examples/warning-letters.csv --company "Cedar Inlet" \
@@ -321,6 +321,20 @@ Company text matches anywhere in the name and handles apostrophe and punctuation
 A subsection query checks each letter's citations. The built `letters.csv` retains full section and subsection numbers written with Title 21 CFR. If the CSV has only a section number for a letter, the search lists it as `subsection unknown` for review. The printed match count covers confirmed citations only. Check the original letter for shorthand citations.
 
 Add `--output matches.csv` or `--output matches.xlsx` to export all source columns. The XLSX file makes HTTPS addresses in `source_url` or `Source URL` clickable. When there are candidates to review, the export includes them and marks rows as `matched` or `subsection unknown` in a CFR match status column.
+
+The [weekly specifications review export](../examples/supplement-qa-export.csv) keeps its semicolon-separated citations and internal review IDs in the handoff.
+
+```sh
+uv run docai search --input examples/supplement-qa-export.csv --cfr "21 CFR 111.70(e)" \
+  --category "Dietary supplements" --start 2026-12-02 --end 2026-12-08 \
+  --output build/supplement-review.xlsx
+```
+
+```text
+Subsection unknown for 111.70(e) in 1 section-level candidate.
+Matched 2 of 7 letters.
+Wrote build/supplement-review.xlsx.
+```
 
 ### Screen a supplier list
 
@@ -338,6 +352,20 @@ Nature's Elements  match
 West Coast Labs    match
 Using supplier column 'Supplier Name'.
 Matched 2 of 2 suppliers against 119 letters.
+```
+
+Add `--supplier-evidence` with `--output` for one row per matching or subsection-candidate letter, with its recipient, issue date, and source address. Suppliers without a hit keep one row with blank evidence, and XLSX makes HTTPS evidence addresses clickable.
+
+```sh
+uv run docai search --companies examples/seafood-supplier-register.csv --cfr 123 \
+  --supplier-evidence --output build/seafood-supplier-evidence.xlsx
+```
+
+```text
+Using supplier column 'company'.
+Matched 2 of 3 suppliers against 1875 letters.
+Archive dates 2023-12-01 to 2026-11-30. 72 recipients withheld. 63 letters lack citation source text.
+Wrote build/seafood-supplier-evidence.xlsx.
 ```
 
 ### Search the archive
@@ -423,6 +451,24 @@ uv run --no-sync --offline docai build \
 ```
 
 The private dashboard filters accepted, corrected and unresolved fields. The corrected exports show the effective value and review state. The private PDF counts theme fields still pending or escalated. The audit retains the original value, fingerprint, decision, reviewer and timestamp.
+
+For a training handoff, use `export-review` to turn the validated audit into a private UTF-8 CSV with one row per decision, including escalations, reviewer IDs, references and public FDA links. Use the original predictions and keep this report outside the published dashboard. Import ID and citation columns as text in spreadsheets.
+
+The [training example](../examples/review-csv-example.csv) contains two fictional decisions for the demo queue. Run the following after `uv run docai demo`.
+
+```sh
+uv run docai import-review --predictions build/letters.jsonl \
+  --decisions examples/review-csv-example.csv --output build/analyst/lab-training-audit.jsonl
+uv run docai export-review --predictions build/letters.jsonl \
+  --audit build/analyst/lab-training-audit.jsonl --output build/analyst/lab-training.csv
+```
+
+```text
+Wrote 2 analyst decisions to build/analyst/lab-training-audit.jsonl.
+Wrote 2 review rows to build/analyst/lab-training.csv.
+```
+
+The CSV has one `accept` row and one `escalate` row. The company and issue date come from the original predictions. The effective value shows any correction to the reviewed field.
 
 Keep a copy of the version you reviewed.
 

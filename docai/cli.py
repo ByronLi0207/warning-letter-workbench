@@ -176,6 +176,14 @@ def _import_review(args: argparse.Namespace) -> int:
     return 0
 
 
+def _export_review(args: argparse.Namespace) -> int:
+    from .review import export_decisions
+
+    count = export_decisions(args.predictions, args.audit, args.output)
+    print(f"Wrote {count} review rows to {args.output}.")
+    return 0
+
+
 class _StoreOnce(argparse.Action):
     def __call__(self, parser, namespace, values, option_string=None):
         if getattr(namespace, self.dest, None) is not None:
@@ -224,6 +232,13 @@ def _parser() -> argparse.ArgumentParser:
     review.add_argument("--output", type=Path, required=True, help="New audit JSONL path")
     review.set_defaults(handler=_import_review)
 
+    review_report = commands.add_parser("export-review", help="Export a private CSV of validated analyst decisions")
+    review_report.add_argument("--predictions", action=_StoreOnce, type=Path, required=True,
+                               help="Original letters.jsonl from the reviewed build")
+    review_report.add_argument("--audit", action=_StoreOnce, type=Path, required=True, help="Review audit JSONL")
+    review_report.add_argument("--output", action=_StoreOnce, type=Path, required=True, help="New private CSV path")
+    review_report.set_defaults(handler=_export_review)
+
     search = commands.add_parser("search", help="Filter warning letters and export the matches")
     search.add_argument("--input", action=_StoreOnce, type=Path,
                         help="Built bundle directory or letters CSV (default: packaged FDA archive)")
@@ -231,6 +246,8 @@ def _parser() -> argparse.ArgumentParser:
     company_search.add_argument("--company", action=_StoreOnce, help="Company text to find")
     company_search.add_argument("--companies", action=_StoreOnce, type=Path, metavar="SUPPLIERS.csv",
                                 help="Screen names from a supplier CSV")
+    search.add_argument("--supplier-evidence", action="store_true",
+                        help="With --companies and --output, include one row per matching or candidate letter")
     search.add_argument("--cfr", action=_StoreOnce, help="Title 21 CFR part, section, or subsection")
     search.add_argument("--category", action=_StoreOnce, help="Exact product category, ignoring case")
     search.add_argument("--start", action=_StoreOnce, metavar="YYYY-MM-DD", help="First issue date, inclusive")
@@ -314,7 +331,7 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
-    if (argv is None and args.command == "search"
+    if (argv is None and args.command in {"search", "export-review"}
             and isinstance(sys.stdout, TextIOWrapper) and sys.stdout.errors == "strict"):
         # Keep the console encoding and escape characters it cannot display.
         sys.stdout.reconfigure(errors="backslashreplace")

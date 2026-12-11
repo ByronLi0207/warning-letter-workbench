@@ -10,15 +10,20 @@ from collections.abc import Sequence
 from contextlib import closing
 from copy import deepcopy
 from datetime import datetime
+from itertools import chain
 from pathlib import Path
 
 from jsonschema import Draft202012Validator
 
-from .export import REVIEW_NOTE_LIMITS, _cell, extraction_fingerprint, letter_schema, read_jsonl
+from .export import REVIEW_NOTE_LIMITS, _cell, _csv_lines, extraction_fingerprint, letter_schema, read_jsonl
 
 _REQUIRED_COLUMNS = {"id", "source_sha256", "field", "decision", "corrected_value",
                      "reviewer", "reviewed_at", "extraction_fingerprint"}
 _DECISIONS = {"accept", "correct", "escalate"}
+_REPORT_COLUMNS = (
+    "id", "company", "letter_date", "field", "decision", "original_value", "effective_value",
+    "reviewer", "reviewed_at", *REVIEW_NOTE_LIMITS, "source_url",
+)
 
 
 def compile_decisions(records: list[dict], rows, *, _typed_corrections: bool = False) -> list[dict]:
@@ -121,10 +126,14 @@ def _compile_decisions(records: list[dict], numbered_rows, *, typed_corrections:
 def _validate_ledger(records: list[dict], ledger: list[dict]) -> list[dict]:
     if not ledger:
         raise ValueError("The review audit contains no decisions.")
+    columns = sorted(_REQUIRED_COLUMNS - {"corrected_value"})
     rows = []
-    for item in ledger:
+    for index, item in enumerate(ledger, 1):
+        invalid = next((key for key in columns if not isinstance(item.get(key), str)), None)
+        if invalid:
+            raise ValueError(f"row {index}: {invalid!r} must be a string in the review audit.")
         rows.append({
-            **{key: item[key] for key in _REQUIRED_COLUMNS - {"corrected_value"}},
+            **{key: item[key] for key in columns},
             "corrected_value": item["effective_value"] if item["decision"] == "correct" else "",
             **{key: item[key] for key in REVIEW_NOTE_LIMITS if key in item},
         })
@@ -233,14 +242,54 @@ def import_decisions(
     if not completed:
         raise ValueError("Decision CSV has no completed decisions.")
 
+    lines = (json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n" for row, _ in merged.values())
+    _publish_private_file(output, lines, label="Review audit")
+    return len(merged)
+
+
+def export_decisions(predictions: Path, audit: Path, output: Path) -> int:
+    """Build a field-level handoff from an audit and the extraction it reviewed."""
+    if output.suffix.casefold() != ".csv":
+        raise ValueError("--output must end in .csv.")
+    if output.resolve().is_relative_to(Path("docs").resolve()):
+        raise ValueError("Choose a private output directory outside docs for the review report.")
+
+    records = read_jsonl(predictions)
+    ledger = read_jsonl(audit)
+    try:
+        decisions = _validate_ledger(records, ledger)
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError(f"{audit.name}: {error}") from error
+
+    by_id = {record["id"]: record for record in records}
+    validator = Draft202012Validator(letter_schema(), format_checker=Draft202012Validator.FORMAT_CHECKER)
+    for record_id in dict.fromkeys(decision["id"] for decision in decisions):
+        if error := next(validator.iter_errors(by_id[record_id]), None):
+            raise ValueError(f"{predictions.name}: record {record_id}, {error.json_path}: {error.message}")
+
+    rows = []
+    for decision in decisions:
+        record = by_id[decision["id"]]
+        source_url = record["source_url"]
+        fields = {
+            **decision,
+            "company": record["fields"]["company"]["value"],
+            "letter_date": record["fields"]["letter_date"]["value"],
+            "source_url": source_url if source_url.startswith("https://www.fda.gov/") else "",
+        }
+        rows.append([fields.get(column, "") for column in _REPORT_COLUMNS])
+    _publish_private_file(output, _csv_lines(chain((_REPORT_COLUMNS,), rows)), label="Review report")
+    return len(rows)
+
+
+def _publish_private_file(output: Path, lines, *, label: str) -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".docai-review-", dir=output.parent) as stage:
-        pending = Path(stage) / "review.jsonl"
-        pending.write_text("".join(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n"
-                                    for row, _ in merged.values()), encoding="utf-8")
+        pending = Path(stage) / "review"
+        with pending.open("w", encoding="utf-8", newline="") as handle:
+            handle.writelines(lines)
         pending.chmod(0o600)
         try:
             os.link(pending, output)
         except FileExistsError as error:
-            raise ValueError("Review audit already exists. Choose a new output path.") from error
-    return len(merged)
+            raise ValueError(f"{label} already exists. Choose a new output path.") from error

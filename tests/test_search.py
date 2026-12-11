@@ -565,6 +565,77 @@ def test_search_skips_blank_spreadsheet_rows(tmp_path, capsys):
     assert "Matched 2 of 2 letters." in capsys.readouterr().out
 
 
+def test_search_reads_semicolon_citations_in_qa_export(tmp_path, capsys):
+    source = Path(__file__).resolve().parents[1] / "examples" / "supplement-qa-export.csv"
+    destination = tmp_path / "specification-review.csv"
+
+    assert main([
+        "search", "--input", str(source), "--cfr", "21 CFR 111.70(e)",
+        "--category", "Dietary supplements", "--start", "2026-12-02", "--end", "2026-12-08",
+        "--output", str(destination),
+    ]) == 0
+    result = capsys.readouterr()
+    assert "Matched 2 of 7 letters." in result.out
+    assert "Subsection unknown for 111.70(e) in 1 section-level candidate." in result.err
+    with destination.open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert [(row["review id"], row["cfr_match_status"]) for row in rows] == [
+        ("000401", "matched"), ("000402", "subsection unknown"), ("000407", "matched"),
+    ]
+    assert rows[0]["cfr citations"] == "21 CFR 111.70(e); 21 CFR 111.75(a)(1)"
+
+
+@pytest.mark.parametrize(
+    ("citation", "fallback", "expected"),
+    [
+        ("21 CFR \u00a7 \uff11\uff11\uff11.\uff17\uff10(e); ; | 21 CFR 111.75(a)(1)", "voice-note", 1),
+        ("", "21 CFR 111.70(e); 21 CFR 111.75(a)(1)", 0),
+    ],
+)
+def test_search_uses_exact_citation_cell_in_single_row_export(tmp_path, capsys, citation, fallback, expected):
+    source = tmp_path / "one.csv"
+    company = "Example C\u00f4tefen Nutrition"
+    with source.open("w", encoding="utf-8-sig", newline="") as handle:
+        csv.writer(handle).writerows([
+            ["Review ID", "company", "letter_date", "category", "cfr", "CFR Citations"],
+            ["000081", company, "2026-12-02", "Dietary supplements", citation, fallback],
+        ])
+    destination = tmp_path / "one-output.csv"
+
+    assert main([
+        "search", "--input", str(source), "--cfr", "111.70(e)", "--output", str(destination),
+    ]) == 0
+    assert f"Matched {expected} of 1 letters." in capsys.readouterr().out
+    with destination.open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert len(rows) == expected
+    if expected:
+        assert rows[0]["review id"] == "000081"
+        assert rows[0]["company"] == company
+        assert rows[0]["cfr"] == citation
+
+
+@pytest.mark.parametrize("invalid_citation", ["111,70(e)", "111.7 0(e)", "1 271.10"])
+def test_search_rejects_invalid_numbers_inside_semicolon_citations(tmp_path, capsys, invalid_citation):
+    source = tmp_path / "wrong-number.csv"
+    with source.open("w", encoding="utf-8-sig", newline="") as handle:
+        csv.writer(handle).writerows([
+            ["company", "letter_date", "category", "cfr"],
+            ["Example Alderfen Nutrition", "", "Dietary supplements", f"111.75(a)(1); {invalid_citation}"],
+        ])
+    destination = tmp_path / "existing.csv"
+    destination.write_text("existing output\n", encoding="utf-8")
+
+    with pytest.raises(SystemExit) as terminated:
+        main(["search", "--input", str(source), "--cfr", "111.70(e)", "--output", str(destination)])
+    assert terminated.value.code == 1
+    result = capsys.readouterr()
+    assert "wrong-number.csv: line 2, column 'cfr': expected a 21 CFR part or section" in result.err
+    assert invalid_citation in result.err
+    assert result.out == ""
+    assert destination.read_text(encoding="utf-8") == "existing output\n"
+
+
 def test_search_ignores_blank_citation_list_items_and_keeps_original_cell(tmp_path, capsys):
     source = tmp_path / "letters.csv"
     source.write_text(
