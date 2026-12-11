@@ -1,0 +1,4 @@
+Case ID,Source URL,Assigned To,Status,Warning Letter URL,Owner,Disposition
+001045,https://example.org/cases/001045,Intake Queue,Open,https://example.org/letters/950003,Device Quality,Review response for impact
+001046,https://example.org/cases/001046,Intake Queue,Open,https://example.org/letters/950004,Regulatory Operations,Confirm closeout and archive
+001047,https://example.org/cases/001047,Intake Queue,Open,https://example.org/letters/950005,Device Quality,Monitor

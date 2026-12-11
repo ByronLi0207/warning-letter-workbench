@@ -1,0 +1,10 @@
+{
+  "note": "Fictional example data. The companies and links are made up.",
+  "recordsTotal": 3,
+  "recordsFiltered": 3,
+  "data": [
+    ["12/1/2026", "11/24/2026", "<a href=\"https://example.org/letters/950003\">Example Copperbay Device Lab</a>", "CDRH", "Medical Device / Quality System", "", "", ""],
+    ["11/20/2026", "11/10/2026", "<a href=\"https://example.org/letters/950004\">Example Reedfen Device Lab</a>", "CDRH", "Medical Device / Quality System", "<a href=\"https://example.org/responses/950004\">Response Letter</a>", "", ""],
+    ["11/14/2026", "11/2/2026", "<a href=\"https://example.org/letters/950005\">Example Slatebay Device Lab</a>", "CDRH", "Medical Device / Quality System", "", "", ""]
+  ]
+}

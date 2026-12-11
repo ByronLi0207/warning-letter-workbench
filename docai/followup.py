@@ -22,29 +22,30 @@ LETTER_URL = "Warning Letter URL"
 FOLLOW_UP = {"Response Letter URL": "New response", "Closeout Letter URL": "New closeout"}
 LINK_LABELS = {LETTER_URL: "Letter", "Response Letter URL": "Response", "Closeout Letter URL": "Closeout"}
 REQUIRED_COLUMNS = ["Posted Date", "Company Name", "Change", LETTER_URL]
-TRACKING_FIELDS = ("Owner", "Disposition")
-TRACKING_HEADERS = {
-    "warning letter url": LETTER_URL,
+REQUIRED_TRACKING_FIELDS = ("Owner", "Disposition")
+TRACKING_FIELDS = (*REQUIRED_TRACKING_FIELDS, "Case ID")
+TRACKING_ALIASES = {
     "letter url": LETTER_URL,
     "source url": LETTER_URL,
-    "owner": "Owner",
     "assigned to": "Owner",
-    "disposition": "Disposition",
     "status": "Disposition",
 }
 
 
 def _tracking_columns(path: Path, line: int, headers: list[str]) -> dict[str, int]:
+    normalized_headers = [" ".join(_normalized(header).replace("_", " ").split()) for header in headers]
+    header_names = {label.casefold(): label for label in (LETTER_URL, *TRACKING_FIELDS)}
+    header_names.update((alias, label) for alias, label in TRACKING_ALIASES.items()
+                        if label.casefold() not in normalized_headers)
     columns = {}
-    for index, header in enumerate(headers):
-        name = " ".join(_normalized(header).replace("_", " ").split())
-        label = TRACKING_HEADERS.get(name)
+    for index, name in enumerate(normalized_headers):
+        label = header_names.get(name)
         if label is None:
             continue
         if label in columns:
             raise ValueError(f"{path.name}: line {line}, column {index + 1}: duplicate {label!r}. Keep one column.")
         columns[label] = index
-    for label in (LETTER_URL, *TRACKING_FIELDS):
+    for label in (LETTER_URL, *REQUIRED_TRACKING_FIELDS):
         if label not in columns:
             raise ValueError(f"{path.name}: line {line}, column {label!r}: required column is missing. "
                              "Add it to the header.")
@@ -70,7 +71,8 @@ def _read_tracking(path: Path) -> dict[str, tuple[int, dict[str, str]]]:
             if key in tracking:
                 raise ValueError(f"{where} {LETTER_URL!r}: duplicate letter from line {tracking[key][0]}. "
                                  "Keep one tracking row per warning letter URL.")
-            tracking[key] = line, {label: cells[columns[label]].strip() for label in TRACKING_FIELDS}
+            fields = {label: cells[columns[label]].strip() for label in TRACKING_FIELDS if label in columns}
+            tracking[key] = line, fields
     return tracking
 
 
@@ -162,9 +164,9 @@ def posted_changes(args: Namespace) -> int:
         record["Change"] = ", ".join(changes)
         for label, event in FOLLOW_UP.items():
             record[label] = row[label] if old is None or event in changes else ""
-        tracking_line, owner_and_disposition = tracking.get(key, (None, {}))
+        tracking_line, tracking_fields = tracking.get(key, (None, {}))
         for label in TRACKING_FIELDS:
-            value = owner_and_disposition.get(label, "")
+            value = tracking_fields.get(label, "")
             if suffix == ".xlsx" and len(value) > 32_767:
                 raise ValueError(f"{args.tracking.name}: line {tracking_line}, column {label!r}: "
                                  "cell text exceeds 32,767 characters. Shorten it or export to CSV.")

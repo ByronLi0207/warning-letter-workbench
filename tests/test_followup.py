@@ -94,6 +94,49 @@ def test_changes_join_by_original_url_and_keep_late_follow_up_on_old_dates(tmp_p
         ]
 
 
+@pytest.mark.parametrize("alias_first", [True, False])
+def test_changes_prefers_exact_tracking_headers(tmp_path, comparison_inputs, alias_first):
+    previous, current, tracking, _ = comparison_inputs
+    canonical = [
+        ["Warning Letter URL", "Owner", "Disposition"],
+        [OLD_KEY, "Device Quality", "Review response"],
+        [OLDEST_KEY, "", ""],
+    ]
+    aliases = [
+        ["Letter URL", "Source URL", "Assigned To", "Status"],
+        ["https://example.org/cases/001045", "https://example.org/import/001045", "Intake Queue", "Open"],
+        ["https://example.org/cases/001046", "https://example.org/import/001046", "Intake Queue", "Open"],
+    ]
+    with tracking.open("w", encoding="utf-8-sig", newline="") as handle:
+        csv.writer(handle).writerows(alias + exact if alias_first else exact + alias
+                                     for exact, alias in zip(canonical, aliases))
+    output = tmp_path / "changes.csv"
+    assert main(_changes(output, previous, current, tracking)) == 0
+    with output.open(encoding="utf-8-sig", newline="") as handle:
+        by_url = {row["Warning Letter URL"]: (row["Owner"], row["Disposition"]) for row in csv.DictReader(handle)}
+    assert by_url[OLD_KEY] == ("Device Quality", "Review response")
+    assert by_url[OLDEST_KEY] == ("", "")
+
+
+@pytest.mark.parametrize("extension", ["csv", "xlsx"])
+def test_changes_carries_case_id_as_text_in_handoff(tmp_path, comparison_inputs, extension):
+    previous, current, tracking, _ = comparison_inputs
+    tracking.write_text(f"Warning Letter URL,Owner,Disposition,Case ID\n{OLD_KEY},QA,Review,001045\n",
+                        encoding="utf-8-sig")
+    output = tmp_path / f"changes.{extension}"
+    assert main(_changes(output, previous, current, tracking)) == 0
+    if extension == "csv":
+        with output.open(encoding="utf-8-sig", newline="") as handle:
+            case_ids = {row["Warning Letter URL"]: row["Case ID"] for row in csv.DictReader(handle)}
+        assert case_ids == {NEW_KEY: "", OLD_KEY: "001045", OLDEST_KEY: ""}
+    else:
+        with ZipFile(output) as book:
+            sheet = ElementTree.fromstring(book.read("xl/worksheets/sheet1.xml"))
+        text_cells = {cell.findtext("{*}is/{*}t") for cell in sheet.findall(".//{*}c")
+                      if cell.attrib.get("t") == "inlineStr"}
+        assert {"Case ID", "001045"} <= text_cells
+
+
 @pytest.mark.parametrize(("snapshot_url", "tracking_url"), [
     (OLD_KEY, OLD_KEY.replace("example.org", "Example.ORG")),
     (OLD_KEY, OLD_KEY + "/"),
@@ -182,6 +225,8 @@ def test_changes_omits_empty_optional_columns(tmp_path, comparison_inputs, subje
 
 @pytest.mark.parametrize(("data", "message"), [
     ("Warning Letter URL,Owner\n", "line 1, column 'Disposition': required column is missing"),
+    ("Warning Letter URL,Owner,Disposition,Owner\n", "line 1, column 4: duplicate 'Owner'"),
+    ("Letter URL,Owner,Disposition,Source URL\n", "line 1, column 4: duplicate 'Warning Letter URL'"),
     (f"Warning Letter URL,Owner,Disposition\n{OLD_KEY},QA\n", "line 2, column 'Disposition': missing field"),
     (f"Warning Letter URL,Owner,Disposition\n{OLD_KEY},QA,Review\n{OLD_KEY},Operations,Archive\n",
      "line 3, column 'Warning Letter URL': duplicate letter from line 2"),

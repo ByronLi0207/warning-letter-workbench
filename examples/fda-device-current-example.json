@@ -1,0 +1,14 @@
+{
+  "note": "Fictional example data. The companies and links are made up.",
+  "recordsTotal": 7,
+  "recordsFiltered": 7,
+  "data": [
+    ["12/9/2026", "12/1/2026", "<a href=\"https://example.org/letters/950007\">Example Hazelbank Device Lab</a>", "CDRH", "Medical Device / Quality System", "", "", ""],
+    ["<time datetime=\"2026-12-08T00:00:00Z\">12/8/2026</time>", "11/30/2026", "<a href=\"https://example.org/letters/950001\">Example Brackenbay Device Lab</a>", "CDRH", "Medical Device / Quality System", "", "", ""],
+    ["12/5/2026", "11/24/2026", "<a href=\"https://example.org/letters/950006\">Example Ternshore Pharma Lab</a>", "CDER", "CGMP / Finished Pharmaceuticals", "", "", ""],
+    ["12/2/2026", "11/19/2026", "<a href=\"https://example.org/letters/950002\">Example Flintmarsh Device Lab</a>", "CDRH", "Medical Device / Quality System", "", "", ""],
+    ["12/1/2026", "11/24/2026", "<a href=\"https://example.org/letters/950003\">Example Copperbay Device Lab</a>", "CDRH", "Medical Device / Quality System", "<a href=\"https://example.org/responses/950003\">Response Letter</a>", "", ""],
+    ["11/20/2026", "11/10/2026", "<a href=\"https://example.org/letters/950004\">Example Reedfen Device Lab</a>", "CDRH", "Medical Device / Quality System", "<a href=\"https://example.org/responses/950004\">Response Letter</a>", "<a href=\"https://example.org/closeouts/950004\">Closeout Letter</a>", ""],
+    ["11/14/2026", "11/2/2026", "<a href=\"https://example.org/letters/950005\">Example Slatebay Device Lab</a>", "CDRH", "Medical Device / Quality System", "", "", ""]
+  ]
+}

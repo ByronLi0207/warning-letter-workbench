@@ -165,6 +165,8 @@ For follow-up, save both versions far enough back to include the oldest letters 
 
 Use a UTF-8 tracking CSV with one row per `Warning Letter URL` and columns called `Owner` and `Disposition`. Copy the full original link address. Matching ignores capitalization in the hostname. If the path has no match, the command tries adding or removing a single trailing slash and uses that match if it identifies one letter. Warnings list tracking rows without a match in the full current snapshot. Subject and date filters apply to the change report. The [fictional tracking example](../examples/fda-followup-example.csv) uses team names as owners.
 
+`Letter URL` and `Source URL` are fallbacks for `Warning Letter URL`, `Assigned To` for `Owner`, and `Status` for `Disposition`. An optional `Case ID` column carries internal identifiers into the report as text, including leading zeros.
+
 ```sh
 uv run docai posted-snapshot --input examples/fda-prior-page-example.json --offset 0 \
   --start 2026-10-25 --end 2026-11-25 --saved-at 2026-11-25T18:00:00Z \
@@ -188,6 +190,22 @@ The workbook records settings above the table and keeps the original addresses a
 | [930006](https://example.org/letters/930006) | 2026-11-30 | New letter | | |
 | [930027](https://example.org/letters/930027) | 2026-11-14 | New response | QA Operations | Review dissolution investigation |
 | [930050](https://example.org/letters/930050) | 2026-10-29 | New closeout | QA Compliance | Confirm closeout and archive |
+
+In the December 2 to 8 device handoff, the [tracking export](../examples/fda-device-tracking-example.csv) includes both standard and fallback headers. The response and closeout rows carry case IDs `001045` and `001046` with the standard owner and disposition values.
+
+```sh
+uv run docai posted-snapshot --input examples/fda-device-prior-example.json --offset 0 \
+  --start 2026-11-15 --end 2026-12-01 --saved-at 2026-12-02T18:00:00Z --output build/device-prior.json
+uv run docai posted-snapshot --input examples/fda-device-current-example.json --offset 0 \
+  --start 2026-12-02 --end 2026-12-08 --saved-at 2026-12-09T18:00:00Z --output build/device-current.json
+uv run docai posted-changes --previous build/device-prior.json --current build/device-current.json \
+  --tracking examples/fda-device-tracking-example.csv --subject "Medical Device" --output build/device-changes.xlsx
+```
+
+```text
+Found 2 new letters, 1 new response, 1 new closeout across 4 letters.
+Wrote build/device-changes.xlsx.
+```
 
 ## Make a posting-date handoff
 
