@@ -72,6 +72,14 @@ The metrics JSON records per-category reference support, prediction counts, prec
 
 For each field, `routed` counts all review tasks on the evaluation set. `reviewed_errors` counts exact-field disagreements among those tasks. `unqueued_exact_match_rate` measures whole-field agreement among the unqueued fields and is undefined when every field is queued. `missed_disagreements` counts unqueued mismatches. Routing every theme field marks each measured theme disagreement and requires one theme check per letter. Use `--topic-review threshold` to measure threshold-only routing on the same data. At the default 0.78 cutoff, the rules give nonempty theme sets 0.82, so this comparator routes empty theme sets. Extraction scores describe the rules output under either policy.
 
+From the repository root, run the threshold-only comparison. Compare `routed` and `reviewed_errors` with the default review policy on the same reference sample.
+
+```sh
+uv run docai demo --topic-review threshold --output build/threshold-review
+uv run docai evaluate --predictions build/threshold-review/letters.jsonl \
+  --source data/fda_letters.jsonl --output build/threshold-metrics.json
+```
+
 ## What remains to verify
 
 The scores and routing counts use the same 64 provisional references for both review policies. Independent labels, analyst minutes and corrected accuracy remain pending. To check a reference by hand, [open its evidence and compare the labels with the letter](#review-and-reuse).

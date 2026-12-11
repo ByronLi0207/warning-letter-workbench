@@ -20,14 +20,14 @@ To open the example citation, append `#record=0b326c0c6e679768&field=cfr` to the
 
 ## Rebuild the bundled sample
 
-1. Install uv and use Python 3.11 or newer. Use macOS or Linux for source collection and the full test suite, both of which use POSIX file locking.
+1. Install uv and use Python 3.11 or newer. Use macOS or Linux for source collection and the full test suite.
 2. From the repository root, run `uv run --locked docai demo`.
 3. Open `build/index.html`. Use the company field, CFR filter, category selector, or date inputs. Open an individual result to see field evidence and the FDA source.
 4. Open `build/sample-overview.pdf` and confirm the issue-date window and number of archive records.
 
-For a repeat build from installed dependencies, run `uv run --no-sync --offline docai demo`. For a clean verification, follow `uv sync --locked` with `bash scripts/ci.sh`.
+For a repeat build from installed dependencies, run `uv run --no-sync --offline docai demo`.
 
-The dashboard, exports and report are updated together after a successful build. For a standard build, add `--details` to `demo` or `build` to print the directory containing that run's files. Use `--static` to write files directly into an empty directory or rebuild files previously created with `--static`. Keep analyst files in a separate directory.
+The dashboard, exports and report update together after a successful build. Add `--details` to `demo` or `build` to print the directory containing that run's files. Keep analyst files in a separate directory.
 
 ```sh
 uv run docai demo --details
@@ -68,7 +68,7 @@ The collector follows fda.gov's robots policy and waits at least 30 seconds betw
 
 ### Refresh from FDA
 
-For a new archive snapshot, add `--cache .cache/fda/2026-11` to the collection command above. Use a new cache for each refresh. Listing and letter requests share the same interval, including across caches in the same project. Use one shared project-local `--pacing-dir` when running refreshes from separate working directories.
+For a new archive snapshot, add `--cache .cache/fda/2026-11` to the collection command above. Use a fresh folder for saved downloads on each refresh. In the same project, requests for the FDA list and individual letters share a 30-second minimum wait, even across download folders. If you run refreshes from different working folders, point `--pacing-dir` to the same folder within the project each time.
 
 After a successful collection, record the source version before building.
 
@@ -78,9 +78,9 @@ SOURCE_VERSION="$(cd build/source/.source_manifest.json.snapshots/current && pwd
 
 In the build command above, use `--input "$SOURCE_VERSION/fda_letters.jsonl"` and `--manifest "$SOURCE_VERSION/source_manifest.json"`. Add `--details` and save the printed bundle directory with `SOURCE_VERSION` for [triage](#triage-fields).
 
-The collector saves the letter records, the list of eligible records and the manifest together. The build verifies that the list matches the manifest, checks dates and looks for duplicate identifiers. It also checks which selected letters were retrieved and which failed. For new collections, it repeats the sample selection to verify which letters were picked.
+The build checks the collected files before it writes results. It stops if an issue date falls outside the requested range or a letter ID appears twice.
 
-An interruption or a host-wide block leaves the previous complete snapshot active. Re-run with the same cache to resume, then check that the manifest describes the new collection. Retain the full version and private source map. Pass `--reviewed-names` on collection if you have a private reviewed-name configuration.
+An interruption or a host-wide block leaves the previous complete snapshot active. Re-run with the same cache to resume, then check that the manifest describes the new collection. Retain the full version and private source map. Pass `--reviewed-names` on collection if you have a [private reviewed-name configuration](#private-reviewed-name-configuration).
 
 The sample overview uses the most recent complete month with sampled letters. The full chart includes every month in the observation window. Pass `--report-month YYYY-MM` to select another month in that window.
 
@@ -110,8 +110,8 @@ The workbook lists the December 2–8 posting window and the `Medical Device` su
 
 | Company and links | Posted date | Issue date | Lag |
 | --- | --- | --- | ---: |
-| [Example Linden Device Lab](https://example.org/letters/910001) · [Response](https://example.org/responses/910001) | 2026-12-08 | 2026-10-27 | 42 |
-| [Example Wren Device Lab](https://example.org/letters/910003) · [Closeout](https://example.org/closeouts/910003) | 2026-12-02 | 2026-11-30 | 2 |
+| [Example Linden Device Lab](https://example.org/letters/910001), [Response](https://example.org/responses/910001) | 2026-12-08 | 2026-10-27 | 42 |
+| [Example Wren Device Lab](https://example.org/letters/910003), [Closeout](https://example.org/closeouts/910003) | 2026-12-02 | 2026-11-30 | 2 |
 
 ## Make a monthly QA handoff
 
@@ -135,7 +135,7 @@ The Letters sheet records the input file, posting window, subject terms, timesta
 | Company and links | Posted date | Issue date | Lag (days) |
 | --- | --- | --- | ---: |
 | [Example Glintmere Sterile Pharmaceutical Manufacturing and Testing Laboratory](https://example.org/letters/930006) | 2026-11-30 | 2026-11-18 | 12 |
-| [Example Wrenstone Dose Lab](https://example.org/letters/930043) · [Response](https://example.org/responses/930043) · [Closeout](https://example.org/closeouts/930043) | 2026-11-03 | 2026-10-27 | 7 |
+| [Example Wrenstone Dose Lab](https://example.org/letters/930043), [Response](https://example.org/responses/930043), [Closeout](https://example.org/closeouts/930043) | 2026-11-03 | 2026-10-27 | 7 |
 
 ## Make a posting-date handoff
 
@@ -194,8 +194,8 @@ Wrote build/posted-range.csv.
 
 | Company and links | Posted date | Issue date | Lag |
 | --- | --- | --- | ---: |
-| [Example Aster Lab, LLC](https://example.org/letters/900002) · [Response](https://example.org/responses/900002) | 2026-12-08 | 2026-12-03 | 5 |
-| [Example Ridge Lab](https://example.org/letters/900001) · [Closeout](https://example.org/closeouts/900001) | 2026-12-01 | 2026-11-24 | 7 |
+| [Example Aster Lab, LLC](https://example.org/letters/900002), [Response](https://example.org/responses/900002) | 2026-12-08 | 2026-12-03 | 5 |
+| [Example Ridge Lab](https://example.org/letters/900001), [Closeout](https://example.org/closeouts/900001) | 2026-12-01 | 2026-11-24 | 7 |
 
 The newest posting comes first. Both dates in the range are included. For a weekly run, use seven days such as December 2 through 8. Start the next week on December 9. Lag counts calendar days from issue to posting and stays blank when the issue date is missing.
 
@@ -254,7 +254,7 @@ Add `--output matches.csv` or `--output matches.xlsx` to export all source colum
 
 ## Check extraction scores
 
-The 64 reference labels are provisional. [Evaluation method](../eval/README.md)
+The scores use provisional reference labels for 64 letters. Violation themes are labels for the problems FDA describes in a letter. [Evaluation method](../eval/README.md)
 
 | Field | Precision | Recall |
 | --- | ---: | ---: |
@@ -263,7 +263,7 @@ The 64 reference labels are provisional. [Evaluation method](../eval/README.md)
 | 21 CFR citations | 100.0% | 99.6% |
 | Violation themes | 88.0% | 70.0% |
 
-The first row measures values copied from FDA metadata. The theme scores count individual labels. The complete theme set matched on 11 of 64 letters (17.2%). Every theme field goes to the review queue by default.
+The first row compares extracted values with the company, issue date and issuing office listed by FDA. The theme scores count individual labels. The complete theme set matched on 11 of 64 letters (17.2%).
 
 Run evaluation after the demo:
 
@@ -289,9 +289,9 @@ Open `http://127.0.0.1:8000/`. Keep completed queues, review audits and private 
 
 1. In the dashboard, open **Review queue**. Use the field and routing-reason filters to narrow the work, then download the matching CSV. The full `review-queue.csv` lists one row per flagged field in confidence order. Select the field to open its evidence.
 2. Use retained evidence and the original FDA page where a link is shown. An authorized analyst can resolve a protected source using the private collector map. Check whether FDA subsequently posted a response or closeout.
-3. In a private copy of the queue, fill in `decision`, `reviewer`, and `reviewed_at`. Use `accept`, `correct`, or `escalate`, an internal reviewer ID, and an ISO timestamp with offset such as `2026-10-30T15:30:00Z`. A correction uses plain text for scalar fields and a JSON array such as `["111.70", "111.75"]` for CFR or themes. Enter the exact token `null` to clear a nullable scalar field. A blank correction cell is invalid. The reviewed CSV leaves a cleared value blank and marks its field as `corrected`. Reviewed JSONL records a JSON null.
+3. In a private copy of the queue, set `decision` to `accept`, `correct`, or `escalate`. Enter an internal ID in `reviewer` and a timestamp with a time zone in `reviewed_at`, such as `2026-10-30T15:30:00Z`. For a correction, fill in `corrected_value`. Type the new company, issue date, issuing office or product category as plain text. Type `null` to clear one of those four fields. For CFR sections or themes, enter a list with square brackets and quotes, such as `["111.70", "111.75"]`.
 4. Use `review_rationale` and `review_reference` to retain the reason for a decision and the passage, page or source you checked. These optional fields remain distinct from extraction evidence. For a synthetic correction, put `["111.70", "111.75"]` in `corrected_value`, `Add the section cited in the supplementary finding.` in `review_rationale`, and `Supplementary finding, paragraph 2` in `review_reference` for a CFR record with decision `correct`.
-5. Pair the downloaded queue with `letters.jsonl` from the same dashboard build. Set `PUBLIC_BUNDLE` to the directory in the dashboard URL or the one printed by the matching build with `--details`. Keep `extraction_fingerprint` unchanged so the importer can match the decision to the original value, evidence, score and method. If the redactions changed since an earlier review, verify the evidence in the new queue before recording those decisions again.
+5. Pair the downloaded queue with `letters.jsonl` from the same dashboard build. Set `PUBLIC_BUNDLE` to the folder in the dashboard address or the one printed by the matching build with `--details`. Keep `extraction_fingerprint` unchanged. This code matches your decision to the result you reviewed. If the saved letter text changed after your review, check the evidence in the new queue before recording the decision again.
 
 ```sh
 mkdir -m 700 -p build/analyst
@@ -319,33 +319,9 @@ uv run --no-sync --offline docai build \
 
 The private dashboard filters accepted, corrected and unresolved fields. The corrected exports show the effective value and review state. The private PDF counts theme fields still pending or escalated. The audit retains the original value, fingerprint, decision, reviewer and timestamp.
 
-For a direct FDA link, `source_sha256` covers the archived response. For a protected letter, it covers the redacted public record. Check the evidence and retain the version you reviewed.
+Keep a copy of the version you reviewed.
 
-The default queue includes every theme field because the phrase rules do not reliably detect incomplete sets. At the default cutoff of 0.78, threshold-only routing queues empty theme sets. Compare `routed` and `reviewed_errors` across both policies on the same reference sample.
-
-```sh
-uv run docai demo --topic-review threshold --output build/threshold-review
-uv run docai evaluate --predictions build/threshold-review/letters.jsonl \
-  --source data/fda_letters.jsonl --output build/threshold-metrics.json
-```
-
-## Prepare a public release
-
-Maintainers run these checks in a full Git checkout of the revision they plan to publish. Earlier collection history contains personal details. Install Tesseract with the English, Simplified Chinese, Japanese and Korean language packs for the manual screenshot check.
-
-```sh
-uv sync --locked
-bash scripts/ci.sh
-uv run --no-sync --offline python scripts/audit_release.py --tracked --tree build/ci --history --ocr
-```
-
-The audit checks the tracked tree, rebuilt bundle, screenshot text and all reachable Git history. Resolve findings before publishing. Keep private collection history, reviewer decisions, raw response caches and canonical mappings in the internal workspace. [Data reuse notice](../data/README.md)
-
-### Private reviewed-name configuration
-
-Check the source data for personal details before publishing a refresh. The collector and release audit both check for names in context. For source refreshes and release audits, pass `--reviewed-names` with the path to the private reviewed-name JSON when available. The offline demo and public CI use the frozen redacted records and the public contextual checks.
-
-Keep the reviewed-name JSON beside the source cache, outside the release tree, with owner-only permissions. It holds a random 32-byte `key` and a nonempty list of `fingerprints`, both encoded as 64-character hex values. A fingerprint is HMAC-SHA-256 of the raw SHA-256 digest of the normalized spelling, under the private key. Normalize spellings by case-folding each of two to six letter tokens and joining them with one space before UTF-8 encoding. Keep the key and matching data in the collection workspace.
+By default, the queue asks you to check the themes for every letter. The tool can miss themes even when it finds some.
 
 ## Troubleshooting
 
@@ -363,12 +339,38 @@ Keep the reviewed-name JSON beside the source cache, outside the release tree, w
 
 ## Known limitations
 
-- **Sampling and reporting.** These results describe the frozen sample from the observed FDA archive frame. Posting lags, live index pagination, acquisition failures and reliance on available HTML bodies affect coverage. The [sample overview (PDF)](../docs/sample-overview.pdf) shows counts within the sample by issue month.
+- **Sample.** The report counts letters in this sample by issue month. The source notes explain why some letters may be missing. [Sample overview (PDF)](../docs/sample-overview.pdf) and [source notes](../data/README.md)
 - **Issue-date framing.** A source warning letter reflects FDA allegations at the date of issue. Responses, corrections, amendments and closeouts can change its status. A warning letter count has no inspected-firm denominator.
 - **Source formats.** The collector parses public FDA HTML. Scanned attachments, image-only letters, tables with nonstandard layout and future template changes can leave values or evidence incomplete.
 - **Product classification.** The category field assigns one primary label. Multi-product and marketing-claim letters can support several interpretations.
 - **Citations.** The extractor preserves Title 21 parts and sections, rolls up subsections and skips broad ranges beyond their stated endpoints. An isolated shortened reference can be ambiguous. A reference can define a term, explain jurisdiction, or support an allegation, so counts need that context.
 - **Themes.** Topic rules can miss paraphrases or attribute standard language to a finding. Evidence snippets provide context for triage. A field can require review even when its empty value is correct.
-- **Confidence and evaluation.** All theme fields enter the default queue. Category and CFR disagreements can still pass the confidence cutoff. Metadata fidelity is measured against published metadata. Revised rules are measured on the same reference set used for the first release. An independent human and template-separated evaluation is pending.
-- **Review state.** The dashboard serves a static snapshot. The decision importer writes a separate audit overlay matched to the record ID, response digest, field and extraction fingerprint.
-- **Source privacy.** Recognized personal names and contact patterns are redacted. Five letters appear under aliases without FDA links. Finding the originals requires an authorized private map. Protected FDA links, canonical sample ranks and raw-response digests stay private. Published dates and retained passages can still permit linkage. Refreshes require another source-level privacy check.
+- **Accuracy.** The queue can miss wrong categories or CFR citations. The scores for the revised rules come from the same set of letters used to score the first release. An independent human review and a check on letters with different layouts are still pending.
+- **Review state.** Importing decisions saves them in a separate audit file. To see them on a dashboard, build a private copy with that file.
+- **Source privacy.** The saved text removes personal names and contact details the tool recognizes. Five letters use substitute names and have no public FDA link. Authorized users can look up the original links in a private list. Published dates and passages can still help identify a letter. Check refreshed letters for personal details.
+
+## For maintainers
+
+### Build options and source checks
+
+Use `--static` to write files directly into an empty directory or rebuild files previously created with `--static`.
+
+The collector saves the letter records, the list of eligible records and the manifest together. The build verifies that the list matches the manifest and checks which selected letters were retrieved and which failed. For new archive collections, it repeats the sample selection to verify which letters were picked.
+
+### Prepare a public release
+
+Maintainers run these checks in a full Git checkout of the revision they plan to publish. Earlier collection history contains personal details. Install Tesseract with the English, Simplified Chinese, Japanese and Korean language packs for the manual screenshot check.
+
+```sh
+uv sync --locked
+bash scripts/ci.sh
+uv run --no-sync --offline python scripts/audit_release.py --tracked --tree build/ci --history --ocr
+```
+
+The audit checks the tracked tree, rebuilt bundle, screenshot text and all reachable Git history. Resolve findings before publishing. Keep private collection history, reviewer decisions, raw response caches and canonical mappings in the internal workspace. Protected FDA links, canonical sample ranks and raw-response digests stay private. [Data reuse notice](../data/README.md)
+
+#### Private reviewed-name configuration
+
+Check the source data for personal details before publishing a refresh. The collector and release audit both check for names in context. For source refreshes and release audits, pass `--reviewed-names` with the path to the private reviewed-name JSON when available. The offline demo and public CI use the frozen redacted records and the public contextual checks.
+
+Keep the reviewed-name JSON beside the source cache, outside the release tree, with owner-only permissions. It holds a random 32-byte `key` and a nonempty list of `fingerprints`, both encoded as 64-character hex values. A fingerprint is HMAC-SHA-256 of the raw SHA-256 digest of the normalized spelling, under the private key. Normalize spellings by case-folding each of two to six letter tokens and joining them with one space before UTF-8 encoding. Keep the key and matching data in the collection workspace.

@@ -40,7 +40,8 @@ Wrote build/infant-formula-matches.csv.
 
 Each letter cites the requested subsection. The exported `source_url` links to
 the original letter. Read the first numbered finding in each for the context.
-The review queue flags the extracted themes in this run.
+The tool automatically labels the problems FDA describes. The review queue
+lists one theme check for each letter.
 
 This set reflects one FDA announcement. It cannot show how often the issue
 occurs across manufacturers or whether a firm later corrected the findings.
