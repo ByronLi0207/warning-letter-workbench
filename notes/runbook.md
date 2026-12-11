@@ -112,6 +112,30 @@ The workbook lists the December 2–8 posting window and the `Medical Device` su
 | [Example Linden Device Lab](https://example.org/letters/910001) · [Response](https://example.org/responses/910001) | 2026-12-08 | 2026-10-27 | 42 |
 | [Example Wren Device Lab](https://example.org/letters/910003) · [Closeout](https://example.org/closeouts/910003) | 2026-12-02 | 2026-11-30 | 2 |
 
+## Make a monthly QA handoff
+
+Use `posted-list` to make a workbook from [saved FDA list pages](#prepare-a-saved-fda-list) in one command. It reads local JSON files. Repeat `--input` for every saved page covering the posting window. Use `--saved-at` to record when you saved the list, with a time zone such as `Z` for UTC. The workbook records the import time separately. Leave out `--saved-at` if the save time is unknown.
+
+The [November example](../examples/fda-november-example.json) has 52 fictional rows. The command selects November postings whose subjects contain both `CGMP` and `Finished Pharmaceuticals`.
+
+```sh
+uv run docai posted-list --input examples/fda-november-example.json \
+  --start 2026-11-01 --end 2026-11-30 --subject CGMP --subject "Finished Pharmaceuticals" \
+  --saved-at 2026-12-09T18:00:00Z --output build/nov-qa.xlsx
+```
+
+```text
+Selected 8 of 42 letters posted from 2026-11-01 through 2026-11-30 (52 input rows across 1 file).
+Wrote build/nov-qa.xlsx.
+```
+
+The Letters sheet records the input file, posting window, subject terms, timestamps, counts, and tool version above the table. Lag counts calendar days from issue to posting. Three of the eight selected letters were issued in October. The workbook includes these rows.
+
+| Company and links | Posted date | Issue date | Lag (days) |
+| --- | --- | --- | ---: |
+| [Example Glintmere Sterile Pharmaceutical Manufacturing and Testing Laboratory](https://example.org/letters/930006) | 2026-11-30 | 2026-11-18 | 12 |
+| [Example Wrenstone Dose Lab](https://example.org/letters/930043) · [Response](https://example.org/responses/930043) · [Closeout](https://example.org/closeouts/930043) | 2026-11-03 | 2026-10-27 | 7 |
+
 ## Make a posting-date handoff
 
 Use the CSV from [Prepare a saved FDA list](#prepare-a-saved-fda-list) as input to `posted`.
@@ -128,16 +152,18 @@ uv run docai posted --help
 
 ```text
 usage: docai posted [-h] --input INPUT --start YYYY-MM-DD --end YYYY-MM-DD
-                    [--subject TEXT] --output OUTPUT
+                    [--subject TEXT] [--keep-link-columns] --output OUTPUT
 
 options:
-  -h, --help          show this help message and exit
-  --input INPUT       FDA list CSV with links
-  --start YYYY-MM-DD  First posting date, inclusive
-  --end YYYY-MM-DD    Last posting date, inclusive
-  --subject TEXT      Require this text in the subject. Repeat to require all
-                      terms.
-  --output OUTPUT     Output .csv or .xlsx file
+  -h, --help           show this help message and exit
+  --input INPUT        FDA list CSV with links
+  --start YYYY-MM-DD   First posting date, inclusive
+  --end YYYY-MM-DD     Last posting date, inclusive
+  --subject TEXT       Require this text in the subject. Repeat to require all
+                       terms.
+  --keep-link-columns  Keep response and closeout link columns in CSV even
+                       when blank
+  --output OUTPUT      Output .csv or .xlsx file
 ```
 
 Export the letters posted over seven days.
@@ -174,7 +200,9 @@ The newest posting comes first. Both dates in the range are included. For a week
 
 Leave out `--subject` to export every letter in the range. When given more than once, all terms must appear in the subject, ignoring case.
 
-Use the UTF-8 CSV for reuse. Use `--output build/posted-range.xlsx` to share a workbook with sortable date cells and clickable links. The Notes sheet lists the date range and subject terms once. Both formats omit columns that are blank across all exported letters and keep the standard header when no letters match.
+Use the UTF-8 CSV for reuse. Use `--output build/posted-range.xlsx` to share a workbook with sortable dates and clickable links. Company names, offices and subjects wrap within their cells. The Notes sheet lists the date range and subject terms once.
+
+Both formats omit columns that are blank across all exported letters and keep the standard header when no letters match. For a monthly CSV join on `Warning Letter URL`, add `--keep-link-columns` to `posted` or `posted-list`. This keeps the `Response Letter URL` and `Closeout Letter URL` headers in each CSV.
 
 To [collect the selected letters](#collect-a-list-of-fda-links), copy the `Warning Letter URL` values for real FDA letters into a text file, one link per line.
 

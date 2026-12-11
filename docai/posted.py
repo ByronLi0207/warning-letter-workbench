@@ -6,10 +6,11 @@ import re
 import tempfile
 from argparse import Namespace
 from contextlib import closing
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from . import __version__
 from .export import _write_csv
 from .search import _csv_rows, _normalized, _write_xlsx
 from .source import ORIGIN, read_saved_archive_page
@@ -26,7 +27,8 @@ INPUT_COLUMNS = {
     "Closeout Letter URL": ("closeout letter", "closeout url"),
 }
 REQUIRED_COLUMNS = ("Posted Date", "Company Name", "Warning Letter URL")
-LINK_COLUMNS = ("Warning Letter URL", "Response Letter URL", "Closeout Letter URL")
+OPTIONAL_LINK_COLUMNS = ("Response Letter URL", "Closeout Letter URL")
+LINK_COLUMNS = ("Warning Letter URL", *OPTIONAL_LINK_COLUMNS)
 DATE_COLUMNS = ("Posted Date", "Letter Issue Date")
 OUTPUT_COLUMNS = [
     *DATE_COLUMNS, "Company Name", "Issuing Office", "Subject", *LINK_COLUMNS, "Posting Lag (days)",
@@ -81,19 +83,48 @@ def _link(raw: str, where: str, *, allow_blank: bool = False) -> str:
     raise ValueError(f"{where}: Copy the link address from the FDA list. Use HTTPS or an FDA path starting with /.")
 
 
-def posted_letters(args: Namespace) -> int:
+def _posting_window(args: Namespace) -> tuple[date, date]:
     start = _list_date(args.start.strip(), "--start")
     end = _list_date(args.end.strip(), "--end")
     if start > end:
         raise ValueError("--start must be on or before --end.")
-    terms = [term.strip() for term in args.subject]
+    return start, end
+
+
+def _subject_terms(subjects: list[str]) -> list[str]:
+    terms = [term.strip() for term in subjects]
     if "" in terms:
         raise ValueError("--subject must contain text.")
+    return terms
+
+
+def _fixed_link_columns(keep: bool, suffix: str) -> tuple[str, ...]:
+    if keep and suffix != ".csv":
+        raise ValueError("--keep-link-columns requires CSV output. Use --output with a .csv filename.")
+    return OPTIONAL_LINK_COLUMNS if keep else ()
+
+
+def _saved_timestamp(raw: str | None) -> str:
+    if raw is None:
+        return "Not supplied"
+    try:
+        value = datetime.fromisoformat(raw.strip())
+        if value.utcoffset() is not None:
+            return value.astimezone(UTC).isoformat().removesuffix("+00:00") + "Z"
+    except (ValueError, OverflowError):
+        pass
+    raise ValueError("--saved-at must be an ISO 8601 timestamp with a time zone, such as 2026-12-09T18:00:00Z.")
+
+
+def posted_letters(args: Namespace) -> int:
+    start, end = _posting_window(args)
+    terms = _subject_terms(args.subject)
     subject_terms = [_normalized(term) for term in terms]
     source, output = args.input, args.output
     suffix = output.suffix.casefold()
     if suffix not in (".csv", ".xlsx"):
         raise ValueError("--output must end in .csv or .xlsx.")
+    fixed_columns = _fixed_link_columns(args.keep_link_columns, suffix)
     if output.resolve() == source.resolve():
         raise ValueError("--output must differ from the input CSV.")
 
@@ -132,7 +163,7 @@ def posted_letters(args: Namespace) -> int:
 
     matches.sort(key=lambda match: match[1]["Posted Date"], reverse=True)
     output_columns = [label for label in OUTPUT_COLUMNS
-                      if not matches or any(row[label] not in (None, "") for _, row in matches)]
+                      if label in fixed_columns or not matches or any(row[label] not in (None, "") for _, row in matches)]
     matches = [(line, {label: row[label] for label in output_columns}) for line, row in matches]
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".docai-posted-", dir=output.parent) as temporary:
@@ -143,7 +174,7 @@ def posted_letters(args: Namespace) -> int:
                 ("Subject must contain all", " | ".join(terms) if terms else "No filter"),
             )
             _write_xlsx(staged, source, header_line, output_columns, matches,
-                        links=LINK_COLUMNS, dates=DATE_COLUMNS, notes=notes)
+                        links=LINK_COLUMNS, dates=DATE_COLUMNS, notes=notes, layout=True)
         else:
             _write_csv(staged, output_columns, (row.values() for _, row in matches), encoding="utf-8-sig")
         staged.replace(output)
@@ -157,16 +188,21 @@ def posted_letters(args: Namespace) -> int:
 
 
 def posted_list(args: Namespace) -> int:
-    start = _list_date(args.start.strip(), "--start")
-    end = _list_date(args.end.strip(), "--end")
-    if start > end:
-        raise ValueError("--start must be on or before --end.")
+    start, end = _posting_window(args)
+    terms = _subject_terms(args.subject)
+    subject_terms = [_normalized(term) for term in terms]
     sources, output = args.input, args.output
-    if output.suffix.casefold() != ".csv":
-        raise ValueError("--output must end in .csv.")
+    suffix = output.suffix.casefold()
+    if suffix not in (".csv", ".xlsx"):
+        raise ValueError("--output must end in .csv or .xlsx.")
+    fixed_columns = _fixed_link_columns(args.keep_link_columns, suffix)
+    if args.saved_at is not None and suffix != ".xlsx":
+        raise ValueError("--saved-at requires XLSX output. Use --output with an .xlsx filename.")
+    saved_at = _saved_timestamp(args.saved_at)
     if any(output.resolve() == source.resolve() for source in sources):
         raise ValueError("--output must differ from the input files.")
 
+    imported_at = datetime.now(UTC).isoformat(timespec="seconds").removesuffix("+00:00") + "Z"
     by_url = {}
     total = 0
     for source in sources:
@@ -182,24 +218,59 @@ def posted_list(args: Namespace) -> int:
             for label in LINK_COLUMNS:
                 row[label] = _link(row[label], f"{where} {label!r}", allow_blank=label != "Warning Letter URL")
             key = row["Warning Letter URL"]
-            if key in by_url and by_url[key] != row:
+            if key in by_url and by_url[key][2] != row:
                 raise ValueError(f"{where} 'Warning Letter URL': the saved pages disagree about this letter. "
                                  "Save the pages again from the same FDA list view.")
-            by_url[key] = row
+            by_url.setdefault(key, (source, line, row))
 
-    rows = sorted(by_url.values(), key=lambda row: row["Posted Date"], reverse=True)
-    columns = [label for label in INPUT_COLUMNS
-               if label in REQUIRED_COLUMNS or not rows or any(row[label] for row in rows)]
+    matches = []
+    for source, line, row in by_url.values():
+        subject = _normalized(row["Subject"])
+        if all(term in subject for term in subject_terms):
+            matches.append((source, line, row))
+    matches.sort(key=lambda match: match[2]["Posted Date"], reverse=True)
+    window_noun = "letter" if len(by_url) == 1 else "letters"
+    input_noun = "row" if total == 1 else "rows"
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".docai-posted-list-", dir=output.parent) as temporary:
         staged = Path(temporary) / output.name
-        _write_csv(staged, columns, ([row[label] for label in columns] for row in rows), encoding="utf-8-sig")
+        if suffix == ".xlsx":
+            for _, _, row in matches:
+                issued = row["Letter Issue Date"]
+                row["Posting Lag (days)"] = (
+                    (date.fromisoformat(row["Posted Date"]) - date.fromisoformat(issued)).days if issued else None
+                )
+            columns = [label for label in OUTPUT_COLUMNS
+                       if not matches or any(row[label] not in (None, "") for _, _, row in matches)]
+            workbook_rows = [(line, {label: row[label] for label in columns}) for _, line, row in matches]
+            locations = {index: f"{source.name}: data row {line}"
+                         for index, (source, line, _) in enumerate(matches)}
+            preamble = (
+                ("Posting window", f"{start} through {end}"),
+                ("Subject must contain all", " | ".join(terms) if terms else "No filter"),
+                ("Input files", ", ".join(source.name for source in sources)),
+                ("Saved at (UTC)", saved_at),
+                ("Imported at (UTC)", imported_at),
+                ("Row counts", f"{total} input {input_noun}, {len(by_url)} {window_noun} in window, "
+                               f"{len(matches)} exported"),
+                ("Workbench version", __version__),
+            )
+            _write_xlsx(staged, sources[0], 1, columns, workbook_rows, links=LINK_COLUMNS,
+                        dates=DATE_COLUMNS, layout=True, preamble=preamble, locations=locations)
+        else:
+            columns = [label for label in INPUT_COLUMNS if label in REQUIRED_COLUMNS or label in fixed_columns
+                       or not matches or any(row[label] for _, _, row in matches)]
+            _write_csv(staged, columns, ([row[label] for label in columns] for _, _, row in matches),
+                       encoding="utf-8-sig")
         staged.replace(output)
 
-    letter_noun = "letter" if len(rows) == 1 else "letters"
-    input_noun = "row" if total == 1 else "rows"
+    if suffix == ".xlsx" or terms:
+        summary = f"Selected {len(matches)} of {len(by_url)} {window_noun}"
+    else:
+        letter_noun = "letter" if len(matches) == 1 else "letters"
+        summary = f"Saved {len(matches)} {letter_noun}"
     file_noun = "file" if len(sources) == 1 else "files"
-    print(f"Saved {len(rows)} {letter_noun} posted from {start} through {end} "
+    print(f"{summary} posted from {start} through {end} "
           f"({total} input {input_noun} across {len(sources)} {file_noun}).")
     print(f"Wrote {output}.")
     return 0

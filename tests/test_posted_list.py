@@ -89,6 +89,26 @@ def test_saved_csv_is_reusable_when_columns_or_rows_are_empty(tmp_path, day):
     assert result == rows
 
 
+def test_keep_link_columns_preserves_blank_link_fields_across_csv_exports(tmp_path):
+    page, entries, handoff = [tmp_path / name for name in ("list.json", "entries.csv", "handoff.csv")]
+    link = "https://example.org/letters/001"
+    save_page(page, [["2026-12-02", None, f'<a href="{link}">Example Élan Lab</a>', "", "", "", "", ""]])
+
+    assert main(posted_list(entries, page) + ["--keep-link-columns"]) == 0
+    base_headers = ["Posted Date", "Company Name", "Warning Letter URL"]
+    expected_headers = base_headers + ["Response Letter URL", "Closeout Letter URL"]
+    expected_rows = [dict(zip(expected_headers, ["2026-12-02", "Example Élan Lab", link, "", ""]))]
+    assert entries.read_bytes().startswith(codecs.BOM_UTF8)
+    assert read_csv(entries) == (expected_rows, expected_headers)
+
+    command = ["posted", "--input", str(entries), "--start", "2026-12-02", "--end", "2026-12-08",
+               "--output", str(handoff)]
+    assert main(command + ["--keep-link-columns"]) == 0
+    assert read_csv(handoff) == (expected_rows, expected_headers)
+    assert main(command) == 0
+    assert read_csv(handoff)[1] == base_headers
+
+
 @pytest.mark.parametrize(("cells", "column", "help_text"), [
     (["2026-12-04", "", "Company"], "'Issuing Office'", "Save the FDA table response again"),
     (["13/4/2026", "", "", "", "", "", "", ""], "'Posted Date'", "enter a valid date"),

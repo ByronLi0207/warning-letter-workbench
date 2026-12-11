@@ -13,6 +13,7 @@ from contextlib import closing
 from datetime import date
 from itertools import chain
 from pathlib import Path
+from textwrap import wrap
 
 from .bundle import pin_bundle
 from .export import _write_csv, csv_filter_text
@@ -20,6 +21,17 @@ from .export import _write_csv, csv_filter_text
 REQUIRED_COLUMNS = ("company", "letter_date", "category", "cfr")
 CFR_NUMBER = re.compile(r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+[a-z]?(?:-[0-9]+)?)?(?:\([a-z0-9]+\))*")
 INVALID_UTF8 = re.compile(r"[\udc80-\udcff]")
+POSTED_WIDTHS = {
+    "Posted Date": 13,
+    "Letter Issue Date": 13,
+    "Company Name": 32,
+    "Issuing Office": 21,
+    "Subject": 38,
+    "Warning Letter URL": 20,
+    "Response Letter URL": 20,
+    "Closeout Letter URL": 20,
+    "Posting Lag (days)": 13,
+}
 
 
 def _normalized(value: str) -> str:
@@ -108,8 +120,13 @@ def _table(rows: Iterable[dict[str, str]], status_column: str | None) -> None:
         print("  ".join(cell.ljust(width) for cell, width in zip(cells, widths)).rstrip())
 
 
+def _wrapped_lines(text: str, width: int) -> int:
+    # Leave room for wide letters and for differences in how spreadsheets break words.
+    return sum(max(1, len(wrap(line, width=max(1, int(width * 0.83))))) for line in text.split("\n"))
+
+
 def _write_xlsx(path: Path, source: Path, header_line: int, headers: list[str], matches, *,
-                links=(), dates=(), notes=()) -> None:
+                links=(), dates=(), notes=(), layout=False, preamble=(), locations=None) -> None:
     from xlsxwriter import Workbook
     from xlsxwriter.exceptions import XlsxWriterException
 
@@ -117,32 +134,67 @@ def _write_xlsx(path: Path, source: Path, header_line: int, headers: list[str], 
         options = {"tmpdir": str(path.parent), "constant_memory": True, "default_date_format": "yyyy-mm-dd"}
         with Workbook(path, options) as workbook:
             sheet = workbook.add_worksheet("Letters")
+            wrap_format = workbook.add_format({"text_wrap": True, "valign": "top"}) if layout else None
+            header_format = workbook.add_format({"text_wrap": True, "valign": "top", "bold": True}) if layout else None
+            url_format = workbook.add_format({"text_wrap": True, "valign": "top", "hyperlink": True}) if layout else None
+            date_format = workbook.add_format({"valign": "top", "num_format": "yyyy-mm-dd"}) if layout else None
+            widths = [POSTED_WIDTHS.get(header, len(header) + 2) for header in headers]
             for column, header in enumerate(headers):
-                if header in dates:
+                if layout:
+                    sheet.set_column(column, column, widths[column])
+                elif header in dates:
                     sheet.set_column(column, column, len(header) + 2)
+            for index, (label, value) in enumerate(preamble):
+                sheet.set_row(index, min(409, 15 * max(
+                    _wrapped_lines(label, sum(widths[:2])),
+                    _wrapped_lines(value, sum(widths[2:])),
+                )))
+                sheet.merge_range(index, 0, index, 1, "", header_format)
+                sheet.write_string(index, 0, label, header_format)
+                if len(headers) > 3:
+                    sheet.merge_range(index, 2, index, len(headers) - 1, "", wrap_format)
+                if sheet.write_string(index, 2, value, wrap_format):
+                    raise ValueError(f"XLSX note {label!r} exceeds 32,767 characters. "
+                                     "Shorten the input or export to CSV.")
+            header_index = len(preamble) + 1 if preamble else 0
+            if layout:
+                sheet.set_landscape()
+                sheet.fit_to_pages(1, 0)
+                sheet.set_margins(0.35, 0.35, 0.45, 0.45)
+                sheet.repeat_rows(header_index)
+                sheet.freeze_panes(header_index + 1, 0)
             rows = chain(((header_line, headers),), ((line, row.values()) for line, row in matches))
             for index, (line, cells) in enumerate(rows):
+                row_index = header_index + index
+                row_lines = 1
                 for column, value in enumerate(cells):
                     if value is None:
                         continue
-                    if index and value and headers[column] in links:
-                        status = sheet.write_url(index, column, value)
-                    elif index and headers[column] in dates and value >= "1900-01-01":
-                        status = sheet.write_datetime(index, column, date.fromisoformat(value))
+                    header = headers[column]
+                    if layout and isinstance(value, str):
+                        row_lines = max(row_lines, _wrapped_lines(value, widths[column]))
+                    if index and value and header in links:
+                        status = sheet.write_url(row_index, column, value, url_format, string=value if layout else None)
+                    elif index and header in dates and value >= "1900-01-01":
+                        status = sheet.write_datetime(row_index, column, date.fromisoformat(value), date_format)
                     elif isinstance(value, int):
-                        status = sheet.write_number(index, column, value)
+                        status = sheet.write_number(row_index, column, value, wrap_format)
                     else:
-                        status = sheet.write_string(index, column, value)
+                        status = sheet.write_string(row_index, column, value, wrap_format if index else header_format)
                     if status:
                         reason = {
                             -2: "cell text exceeds 32,767 characters",
                             -3: "link exceeds 2,079 characters",
                             -4: "sheet exceeds 65,530 links",
                         }.get(status, "outside XLSX limits")
-                        raise ValueError(
-                            f"{source.name}: line {line}, column {headers[column]!r}: {reason}. "
-                            "Shorten the input or export to CSV."
-                        )
+                        location = f"{source.name}: line {line}"
+                        if index and locations is not None:
+                            location = locations.get(index - 1, location)
+                        raise ValueError(f"{location}, column {header!r}: {reason}. Shorten the input or export to CSV.")
+                if layout and row_lines > 1:
+                    sheet.set_row(row_index, min(409, row_lines * 15))
+            if layout:
+                sheet.autofilter(header_index, 0, row_index, len(headers) - 1)
             if notes:
                 note_sheet = workbook.add_worksheet("Notes")
                 note_sheet.set_column(0, 0, max(len(label) for label, _ in notes) + 2)

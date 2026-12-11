@@ -241,17 +241,25 @@ def _parser() -> argparse.ArgumentParser:
                         help="Last posting date, inclusive")
     posted.add_argument("--subject", action="append", default=[], metavar="TEXT",
                         help="Require this text in the subject. Repeat to require all terms.")
+    posted.add_argument("--keep-link-columns", action="store_true",
+                        help="Keep response and closeout link columns in CSV even when blank")
     posted.add_argument("--output", action=_StoreOnce, type=Path, required=True, help="Output .csv or .xlsx file")
     posted.set_defaults(handler=posted_letters)
 
-    listing = commands.add_parser("posted-list", help="Prepare saved FDA list pages for posted")
+    listing = commands.add_parser("posted-list", help="Export letters from saved FDA list pages")
     listing.add_argument("--input", action="append", type=Path, required=True,
                          help="Saved FDA list JSON file. Repeat for each page.")
     listing.add_argument("--start", action=_StoreOnce, required=True, metavar="YYYY-MM-DD",
                          help="First posting date, inclusive")
     listing.add_argument("--end", action=_StoreOnce, required=True, metavar="YYYY-MM-DD",
                          help="Last posting date, inclusive")
-    listing.add_argument("--output", action=_StoreOnce, type=Path, required=True, help="Output .csv file")
+    listing.add_argument("--subject", action="append", default=[], metavar="TEXT",
+                         help="Require this text in the subject. Repeat to require all terms.")
+    listing.add_argument("--saved-at", action=_StoreOnce, metavar="TIMESTAMP",
+                         help="When the FDA pages were saved, as ISO 8601 with a time zone (XLSX only)")
+    listing.add_argument("--keep-link-columns", action="store_true",
+                         help="Keep response and closeout link columns in CSV even when blank")
+    listing.add_argument("--output", action=_StoreOnce, type=Path, required=True, help="Output .csv or .xlsx file")
     listing.set_defaults(handler=posted_list)
 
     refresh = commands.add_parser("collect", help="Collect and cache public FDA letters")
