@@ -45,3 +45,5 @@ lists one theme check for each letter.
 
 This set reflects one FDA announcement. It cannot show how often the issue
 occurs across manufacturers or whether a firm later corrected the findings.
+
+Another worked case: [FDA warning letters on contaminated eye drops](case-eye-drops.md).
