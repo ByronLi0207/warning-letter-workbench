@@ -8,6 +8,7 @@ import os
 import sys
 import tempfile
 from datetime import date
+from io import TextIOWrapper
 from itertools import chain
 from pathlib import Path
 
@@ -313,6 +314,10 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
+    if (argv is None and args.command == "search"
+            and isinstance(sys.stdout, TextIOWrapper) and sys.stdout.errors == "strict"):
+        # Keep the console encoding and escape characters it cannot display.
+        sys.stdout.reconfigure(errors="backslashreplace")
     if args.command == "collect":
         archive_options = ("start", "end", "limit")
         if args.urls is not None and any(getattr(args, option) is not None for option in archive_options):

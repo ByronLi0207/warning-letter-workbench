@@ -53,12 +53,20 @@ def _normalized(value: str) -> str:
 
 
 def _company_words(value: str) -> list[str]:
-    words = re.findall(r"[^\W_]+", _normalized(value).translate(APOSTROPHES))
-    return [COMPANY_WORDS.get(word, word) for word in words]
+    name = _normalized(value).translate(APOSTROPHES)
+    words = "".join(
+        char if char.isalnum() or unicodedata.category(char).startswith("M") else " "
+        for char in name
+    ).split()
+    return [COMPANY_WORDS.get(word, word) for word in words if any(char.isalnum() for char in word)]
 
 
 def _supplier_key(value: str) -> tuple[str, ...]:
     words = _company_words(value)
+    if len(words) > 2 and words[-2] == "co" and words[-1] in {"ltd", "limited"}:
+        return tuple(words[:-2])
+    if len(words) > 3 and words[-3:] == ["l", "l", "c"]:
+        return tuple(words[:-3])
     if len(words) > 1 and words[-1] in LEGAL_SUFFIXES:
         words.pop()
     return tuple(words)
@@ -298,7 +306,8 @@ def _export_search(output, source, header_line, headers, matches, *, https_links
         staged.replace(output)
 
 
-def _screen_suppliers(path: Path, output: Path | None, companies: set[tuple[str, ...]], letter_count: int) -> None:
+def _screen_suppliers(path: Path, output: Path | None, company_statuses: dict[tuple[str, ...], str],
+                      letter_count: int) -> None:
     with closing(_csv_rows(path)) as rows:
         header_line, headers = next(rows, (1, []))
         keys = _checked_headers(path, header_line, headers)
@@ -308,10 +317,14 @@ def _screen_suppliers(path: Path, output: Path | None, companies: set[tuple[str,
             aliases = [index for index, key in enumerate(keys)
                        if re.sub(r"[\s_-]+", " ", key) in SUPPLIER_ALIASES]
             if len(aliases) > 1:
-                raise ValueError(f"{path.name}: line {header_line}: multiple supplier name columns. "
+                locations = ", ".join(f"column {index + 1} ({headers[index].strip()!r})" for index in aliases)
+                raise ValueError(f"{path.name}: line {header_line}, {locations}: multiple supplier name columns. "
                                  "Rename the intended column to 'company'.")
             if not aliases:
-                raise ValueError(f"{path.name}: line {header_line}: missing supplier name column. "
+                if len(headers) == 1 and (";" in headers[0] or "\t" in headers[0]):
+                    raise ValueError(f"{path.name}: line {header_line}, column 1: expected a comma-separated header. "
+                                     "Re-export the file as comma-delimited UTF-8 CSV.")
+                raise ValueError(f"{path.name}: line {header_line}, column 'company': missing supplier name column. "
                                  "Use 'company', 'Company Name', 'Supplier Name', or 'Vendor Name'.")
             index = aliases[0]
         status_column = "match"
@@ -330,9 +343,9 @@ def _screen_suppliers(path: Path, output: Path | None, companies: set[tuple[str,
             key = _supplier_key(csv_filter_text(cells[index]))
             if not key:
                 raise ValueError(f"{path.name}: line {line}, column {selected_header!r}: enter a supplier name.")
-            is_match = key in companies
-            matched += is_match
-            screened.append((line, dict(zip(output_headers, [*cells, "match" if is_match else "no match"]))))
+            status = company_statuses.get(key, "no match")
+            matched += status == "match"
+            screened.append((line, dict(zip(output_headers, [*cells, status]))))
     if output:
         _export_search(output, path, header_line, output_headers, screened)
     else:
@@ -418,8 +431,13 @@ def search_letters(args: Namespace) -> int:
             row[status_column] = "subsection unknown"
         matches.extend(candidates)
     if args.companies:
-        companies = {_supplier_key(csv_filter_text(row[company_column])) for _, row in matches}
-        _screen_suppliers(args.companies, output, companies, total)
+        company_statuses = {
+            _supplier_key(csv_filter_text(row[company_column])): "subsection unknown" for _, row in candidates
+        }
+        company_statuses.update(
+            (_supplier_key(csv_filter_text(row[company_column])), "match") for _, row in matches
+        )
+        _screen_suppliers(args.companies, output, company_statuses, total)
     else:
         matches.sort(key=lambda match: (csv_filter_text(match[1][date_column]).strip(), -match[0]), reverse=True)
         if output:

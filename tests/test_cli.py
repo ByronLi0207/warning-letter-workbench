@@ -1,11 +1,45 @@
 import csv
 import hashlib
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from docai.cli import main
+
+
+def test_supplier_search_handles_names_outside_console_encoding(tmp_path):
+    entity = "Caf\u00e9 \u0394 Botanicals"
+    letters = tmp_path / "letters.csv"
+    letters.write_text(
+        f"company,letter_date,category,cfr\n{entity} LLC,2025-07-02,Food,111.70\n",
+        encoding="utf-8",
+    )
+    suppliers = tmp_path / "suppliers.csv"
+    suppliers.write_text(f"Supplier Name\n{entity}\n", encoding="utf-8")
+    command = [sys.executable, "-m", "docai.cli", "search",
+               "--input", str(letters), "--companies", str(suppliers)]
+    options = {
+        "capture_output": True,
+        "encoding": "cp1252",
+        "env": {**os.environ, "PYTHONIOENCODING": "cp1252:strict"},
+    }
+    result = subprocess.run(command, **options)
+    assert result.returncode == 0, result.stderr
+    assert "Caf\u00e9 \\u0394 Botanicals" in result.stdout
+    assert "Matched 1 of 1 suppliers against 1 letters." in result.stdout
+    assert result.stderr == ""
+
+    output = tmp_path / "screened-\u0394.csv"
+    result = subprocess.run([*command, "--output", str(output)], **options)
+    assert result.returncode == 0, result.stderr
+    assert "screened-\\u0394.csv" in result.stdout
+    assert result.stderr == ""
+    with output.open(encoding="utf-8", newline="") as handle:
+        assert list(csv.DictReader(handle)) == [{"Supplier Name": entity, "match": "match"}]
 
 
 def test_help_describes_search_and_lists_collector_default_paths(capsys):

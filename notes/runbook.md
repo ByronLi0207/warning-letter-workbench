@@ -306,7 +306,7 @@ Add `--output matches.csv` or `--output matches.xlsx` to export all source colum
 
 ### Screen a supplier list
 
-Pass a UTF-8 CSV export to `--companies`. The command reports the selected header and uses `company` first, then a single company, supplier, or vendor name alias. Screening compares normalized whole names with common legal suffixes removed. File output keeps the original columns and adds a `match` column.
+Pass a comma-delimited UTF-8 CSV export to `--companies`. The command reports the selected header and uses `company` first, then a single company, supplier, or vendor name alias. Screening compares normalized whole names with common legal suffixes removed. File output keeps the original columns and adds a `match` column. A CFR subsection search marks suppliers with only section-level evidence as `subsection unknown` and counts only confirmed matches.
 
 ```sh
 uv run docai search --input build --companies suppliers.csv

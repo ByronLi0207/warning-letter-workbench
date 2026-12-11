@@ -59,6 +59,90 @@ def test_search_screens_supplier_exports_without_manual_renaming(tmp_path, capsy
     assert "multiple supplier name columns" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    ("letter_company", "supplier_company"),
+    [
+        ("Alder Inlet Co., Ltd.", "Alder Inlet"),
+        ("Cairn Reach L.L.C.", "Cairn Reach LLC"),
+    ],
+)
+def test_supplier_screening_recognizes_legal_suffix_variants(tmp_path, capsys, letter_company, supplier_company):
+    source = tmp_path / "letters.csv"
+    with source.open("w", encoding="utf-8", newline="") as handle:
+        csv.writer(handle).writerows([
+            ["company", "letter_date", "category", "cfr"],
+            [letter_company, "2025-10-02", "Food", "111.70"],
+        ])
+    suppliers = tmp_path / "suppliers.csv"
+    suppliers.write_text(
+        f"Vendor Name\n{supplier_company}\n{supplier_company} Holdings\n", encoding="utf-8",
+    )
+    destination = tmp_path / "screened.csv"
+
+    assert main(["search", "--input", str(source), "--companies", str(suppliers), "--output", str(destination)]) == 0
+    assert "Matched 1 of 2 suppliers against 1 letters." in capsys.readouterr().out
+    with destination.open(encoding="utf-8", newline="") as handle:
+        assert [row["match"] for row in csv.DictReader(handle)] == ["match", "no match"]
+
+
+@pytest.mark.parametrize(
+    ("payload", "location", "repair"),
+    [
+        (
+            b'\xef\xbb\xbf\r\nSupplier ID," VENDOR_name ",Supplier-Name,Site\r\nA-140,One,Two,Central\r\n',
+            "line 2, column 2 ('VENDOR_name'), column 3 ('Supplier-Name')",
+            "Rename the intended column to 'company'",
+        ),
+        (
+            b"\xef\xbb\xbfSupplier ID;Supplier Name;Site\r\n00140;Alder Inlet;Central\r\n",
+            "line 1, column 1",
+            "Re-export the file as comma-delimited UTF-8 CSV",
+        ),
+    ],
+)
+def test_supplier_screening_header_errors_identify_columns(tmp_path, capsys, payload, location, repair):
+    source = tmp_path / "letters.csv"
+    source.write_text("company,letter_date,category,cfr\n", encoding="utf-8")
+    suppliers = tmp_path / "suppliers.csv"
+    suppliers.write_bytes(payload)
+
+    with pytest.raises(SystemExit) as terminated:
+        main(["search", "--input", str(source), "--companies", str(suppliers)])
+
+    assert terminated.value.code == 1
+    result = capsys.readouterr()
+    assert result.out == ""
+    assert f"suppliers.csv: {location}:" in result.err
+    assert repair in result.err
+
+
+def test_supplier_screening_exports_unknown_subsections(tmp_path, capsys):
+    source = tmp_path / "letters.csv"
+    source.write_text(
+        "company,letter_date,category,cfr\n"
+        "Lumen Reach Supply,2025-10-02,Food,111.70\n"
+        "Pine Harbor Supply,2025-10-03,Food,111.70\n"
+        "Pine Harbor Supply,2025-10-05,Food,111.70(e)\n",
+        encoding="utf-8",
+    )
+    suppliers = tmp_path / "suppliers.csv"
+    suppliers.write_text(
+        "Supplier\nLumen Reach Supply\nPine Harbor Supply\nUnknown Vendor\n",
+        encoding="utf-8",
+    )
+    destination = tmp_path / "screened.csv"
+
+    assert main([
+        "search", "--input", str(source), "--companies", str(suppliers),
+        "--cfr", "111.70(e)", "--output", str(destination),
+    ]) == 0
+    result = capsys.readouterr()
+    assert "Matched 1 of 3 suppliers against 3 letters." in result.out
+    assert "Subsection unknown for 111.70(e) in 2 section-level candidates." in result.err
+    with destination.open(encoding="utf-8", newline="") as handle:
+        assert [row["match"] for row in csv.DictReader(handle)] == ["subsection unknown", "match", "no match"]
+
+
 def test_search_defaults_to_packaged_archive_and_finds_non_sample_citations(tmp_path, monkeypatch, capsys):
     root = Path(__file__).resolve().parents[1]
     sample = root / "docs" / "letters.csv"
