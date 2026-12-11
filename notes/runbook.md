@@ -193,9 +193,9 @@ The workbook records settings above the table and keeps the original addresses a
 
 Use the CSV from [Prepare a saved FDA list](#prepare-a-saved-fda-list) as input to `posted`.
 
-If you already have a UTF-8 CSV for the full period, include `Posted Date`, `Company Name`, and `Warning Letter URL`. You can also include `Letter Issue Date`, `Issuing Office`, `Subject`, `Response Letter URL`, and `Closeout Letter URL`. Headers such as `posted_date`, `letter_date`, and `source_url` also work. The FDA site's XLSX download contains only cell text. For missing link addresses, use the web list.
+If you already have a UTF-8 CSV for the full period, include `Posted Date`, `Company Name`, and `Warning Letter URL`. You can also include `Letter Issue Date`, `Issuing Office`, `Subject`, `Response Letter URL`, and `Closeout Letter URL`. Headers such as `posted_date`, `letter_date`, `source_url`, `Date Posted`, `Date Issued`, and `Warning Letter Link` also work. The FDA site's XLSX download contains only cell text. For missing link addresses, use the web list.
 
-Dates can use `2026-12-08`, `12/8/2026`, or `Dec 8, 2026`. Quote CSV values that contain commas. Blank rows are ignored.
+In Excel, format date cells as `yyyy-mm-dd` and convert day-first text dates to `YYYY-MM-DD` before saving as **CSV UTF-8 (Comma delimited)**. Slash dates use U.S. month/day/year (`12/8/2026` is December 8). English month names such as `Dec 8, 2026` also work. Quote CSV values that contain commas. Blank rows are ignored.
 
 The [example CSV](../examples/fda-posted-example.csv) contains fictional letters and links. From the repository root, view the available options.
 

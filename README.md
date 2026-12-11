@@ -52,6 +52,6 @@ uv sync --locked
 bash scripts/ci.sh
 ```
 
-The code is under the MIT license. The U.S. Food and Drug Administration supplies the source letters. FDA website text is generally U.S. public domain unless marked otherwise. [Data and attribution notice](data/README.md) · [FDA website policy](https://www.fda.gov/about-fda/about-website/website-policies)
+The code is under the MIT license. The U.S. Food and Drug Administration supplies the source letters. FDA website text is generally U.S. public domain unless marked otherwise. See the [data and attribution notice](data/README.md) and the [FDA website policy](https://www.fda.gov/about-fda/about-website/website-policies).
 
 Developed with AI coding assistants under the author's direction.

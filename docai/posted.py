@@ -17,12 +17,12 @@ from .source import ORIGIN, read_saved_archive_page, read_saved_archive_response
 
 
 INPUT_COLUMNS = {
-    "Posted Date": ("posting date",),
-    "Letter Issue Date": ("letter date", "issue date"),
+    "Posted Date": ("posting date", "date posted"),
+    "Letter Issue Date": ("letter date", "issue date", "date issued"),
     "Company Name": ("company",),
     "Issuing Office": ("office",),
     "Subject": (),
-    "Warning Letter URL": ("source url", "letter url", "original letter url"),
+    "Warning Letter URL": ("source url", "letter url", "original letter url", "warning letter link"),
     "Response Letter URL": ("response letter", "response url"),
     "Closeout Letter URL": ("closeout letter", "closeout url"),
 }
@@ -50,10 +50,14 @@ def _header_columns(source: Path, line: int, headers: list[str]) -> dict[str, in
         if label in columns:
             raise ValueError(f"{source.name}: line {line}, column {index + 1}: duplicate {label!r}. Keep one column.")
         columns[label] = index
-    for label in REQUIRED_COLUMNS:
-        if label not in columns:
-            raise ValueError(f"{source.name}: line {line}, column {label!r}: required column is missing. "
-                             "Add it to the header.")
+    missing = [label for label in REQUIRED_COLUMNS if label not in columns]
+    if len(missing) == 1:
+        raise ValueError(f"{source.name}: line {line}, column {missing[0]!r}: required column is missing. "
+                         "Rename the corresponding column or add it to the header.")
+    if missing:
+        names = ", ".join(repr(label) for label in missing)
+        raise ValueError(f"{source.name}: line {line}: missing required columns {names}. "
+                         "Rename the corresponding columns or add them to the header.")
     return columns
 
 
@@ -65,7 +69,8 @@ def _list_date(raw: str, where: str, *, allow_blank: bool = False) -> date | Non
             return datetime.strptime(raw, pattern).date()
         except ValueError:
             continue
-    raise ValueError(f"{where}: enter a valid date as YYYY-MM-DD, M/D/YYYY, or an English month name with day and year.")
+    raise ValueError(f"{where}: enter a valid date as YYYY-MM-DD, U.S. month/day/year, or an English month name "
+                     "with day and year. Convert day/month/year dates to YYYY-MM-DD before retrying.")
 
 
 def _link(raw: str, where: str, *, allow_blank: bool = False) -> str:
@@ -132,15 +137,18 @@ def posted_letters(args: Namespace) -> int:
     total = 0
     in_window = 0
     with closing(_csv_rows(source)) as rows:
-        header_line, headers = next(rows, (1, []))
+        header_line, headers = next(((line, cells) for line, cells in rows if any(cell.strip() for cell in cells)),
+                                    (1, []))
         columns = _header_columns(source, header_line, headers)
+        named_width = max(index for index, header in enumerate(headers, 1) if header.strip())
         for line, cells in rows:
             if not any(cell.strip() for cell in cells):
                 continue
             total += 1
             where = f"{source.name}: line {line}, column"
-            if len(cells) < len(headers):
-                raise ValueError(f"{where} {headers[len(cells)].strip()!r}: missing field. "
+            if len(cells) < named_width:
+                missing = next(header.strip() for header in headers[len(cells):] if header.strip())
+                raise ValueError(f"{where} {missing!r}: missing field. "
                                  "Keep the column separator for an empty value.")
             if len(cells) > len(headers):
                 raise ValueError(f"{where} {len(headers) + 1}: unexpected field. Quote values containing commas.")

@@ -96,6 +96,69 @@ def test_posted_csv_omits_empty_columns_and_preserves_zero_lag(tmp_path):
         ]
 
 
+@pytest.mark.parametrize(("index", "alias"), [
+    (0, "Date Posted"),
+    (1, "Date Issued"),
+    (7, "Warning Letter Link"),
+])
+def test_posted_recognizes_tracker_headers(tmp_path, index, alias):
+    source = tmp_path / "tracker.csv"
+    output = tmp_path / "handoff.csv"
+    headers = list(HEADERS)
+    headers[index] = alias
+    letter = "https://example.org/letter/001"
+    write_input(source, [headers, ["2026-12-03", "2026-11-30", "Example Lab", "", "", "", "", letter]])
+
+    assert main(command(source, output)) == 0
+    with output.open(encoding="utf-8-sig", newline="") as handle:
+        [row] = csv.DictReader(handle)
+    assert row["Posted Date"] == "2026-12-03"
+    assert row["Warning Letter URL"] == letter
+    assert row["Letter Issue Date"] == "2026-11-30"
+    assert row["Posting Lag (days)"] == "3"
+
+
+def test_posted_ignores_leading_empty_spreadsheet_rows(tmp_path, capsys):
+    source = tmp_path / "tracker.csv"
+    output = tmp_path / "handoff.csv"
+    write_input(source, [
+        [""] * len(HEADERS), HEADERS,
+        ["2026-12-03", "", "Example Lab", "", "", "", "", "https://example.org/letter/001"],
+    ])
+
+    assert main(command(source, output)) == 0
+    assert "Selected 1 of 1 letter" in capsys.readouterr().out
+
+
+def test_posted_accepts_omitted_unnamed_trailing_cells(tmp_path):
+    source = tmp_path / "tracker.csv"
+    output = tmp_path / "handoff.csv"
+    letter = "https://example.org/letter/001"
+    write_input(source, [
+        [*HEADERS, "", ""],
+        ["2026-12-03", "", "Example Lab", "", "", "", "", letter],
+        ["2026-12-04", "", "Second Example Lab", "", "", "", "", letter + "2", "", ""],
+    ])
+
+    assert main(command(source, output)) == 0
+    with output.open(encoding="utf-8-sig", newline="") as handle:
+        assert [row["Warning Letter URL"] for row in csv.DictReader(handle)] == [letter + "2", letter]
+
+
+def test_posted_lists_all_missing_required_headers(tmp_path, capsys):
+    source = tmp_path / "tracker.csv"
+    output = tmp_path / "handoff.csv"
+    write_input(source, [["Date Published", "Organization", "Document Link"]])
+
+    with pytest.raises(SystemExit) as terminated:
+        main(command(source, output))
+
+    assert terminated.value.code == 1
+    error = capsys.readouterr().err
+    assert "line 1: missing required columns 'Posted Date', 'Company Name', 'Warning Letter URL'" in error
+    assert "Rename the corresponding columns" in error
+
+
 def test_posted_workbook_has_links_typed_dates_and_notes(tmp_path, capsys):
     source = tmp_path / "fda.csv"
     output = tmp_path / "handoff.xlsx"
@@ -140,12 +203,16 @@ def test_posted_workbook_has_links_typed_dates_and_notes(tmp_path, capsys):
 
 
 @pytest.mark.parametrize(("header", "row", "location", "repair"), [
-    (HEADERS[:-1], None, "line 1, column 'Warning Letter URL'", "Add it to the header"),
+    (HEADERS[:-1], None, "line 1, column 'Warning Letter URL'", "Rename the corresponding column"),
     ((*HEADERS, "source_url"), None, "line 1, column 9", "one column"),
     (HEADERS, ["02/30/2026", "", "Example Lab", "CDER", "QA", "", "", "https://example.org/1"],
      "line 3, column 'Posted Date'", "YYYY-MM-DD"),
+    (HEADERS, ["2026-12-05", "27/11/2026", "Example Lab", "CDER", "QA", "", "", "https://example.org/1"],
+     "line 3, column 'Letter Issue Date'", "Convert day/month/year dates to YYYY-MM-DD before retrying"),
     (HEADERS, ["2026-12-05", "", "Example Lab", "CDER", "QA", "", ""],
      "line 3, column 'Warning Letter URL'", "Keep the column separator"),
+    ((*HEADERS, "", "Excerpt", ""), ["2026-12-05", "", "Example Lab", "CDER", "QA", "", "", "https://example.org/1"],
+     "line 3, column 'Excerpt'", "Keep the column separator"),
     (HEADERS, ["2026-12-05", "", "Example Lab", "CDER", "QA", "12/08/2026", "", "https://example.org/1"],
      "line 3, column 'Response Letter URL'", "Copy the link address"),
     (HEADERS, ["2026-12-05", "", "Example Lab", "CDER", "QA", "", "", ""],
@@ -159,6 +226,8 @@ def test_posted_reports_repairable_csv_locations(tmp_path, capsys, header, row, 
     with pytest.raises(SystemExit) as terminated:
         main(command(source, output))
     assert terminated.value.code == 1
-    assert f"fda.csv: {location}:" in capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert f"fda.csv: {location}:" in error
+    assert repair in error
     assert output.read_text(encoding="utf-8") == "prior report"
 
