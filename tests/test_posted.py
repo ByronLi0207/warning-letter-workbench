@@ -99,6 +99,48 @@ def test_posted_csv_omits_empty_columns_and_preserves_zero_lag(tmp_path):
         ]
 
 
+def test_posted_filters_by_exact_issuing_office_and_records_the_scope(tmp_path, capsys):
+    source = tmp_path / "office-monitoring.csv"
+    output = tmp_path / "handoff.xlsx"
+    office = "Center for Devices and Radiological Health"
+    link = "https://example.org/letters/001"
+    write_input(source, [
+        ["Office", *HEADERS],
+        ["Pacific Receiving", "2026-12-08", "2026-11-20", "Example Optics", office, "Laser Products", "", "", link],
+        [office, "2026-12-07", "", "Example Lab", "CDER", "Medical Device", "", "", link + "-other"],
+        [office, "2026-12-06", "", "Example Diagnostics", "", "Medical Device", "", "", link + "-blank"],
+        [office, "2026-12-05", "", "Example Imaging", office + " Annex", "Medical Device", "", "", link + "-similar"],
+    ])
+
+    assert main(command(source, output, "--office", office.lower())) == 0
+    assert "Selected 1 of 4 letters" in capsys.readouterr().out
+    with ZipFile(output) as book:
+        notes = ElementTree.fromstring(book.read("xl/worksheets/sheet2.xml"))
+        relationships = ElementTree.fromstring(book.read("xl/worksheets/_rels/sheet1.xml.rels"))
+    assert {"Issuing office", office.lower()} <= {cell.text for cell in notes.iter() if cell.text}
+    assert [relation.get("Target") for relation in relationships] == [link]
+
+    write_input(source, [
+        [*HEADERS[:3], "Office", *HEADERS[4:]],
+        ["2026-12-08", "", "Example Optics", office, "Laser Products", "", "", link],
+    ])
+    assert main(command(source, output, "--office", office, "--subject", "Laser")) == 0
+    assert "Selected 1 of 1 letter" in capsys.readouterr().out
+    assert main(command(source, output, "--office", office, "--subject", "Medical Device")) == 0
+    assert "Selected 0 of 1 letter" in capsys.readouterr().out
+
+    prior_report = output.read_bytes()
+    write_input(source, [
+        ["Posted Date", "Company Name", "Warning Letter URL"],
+        ["2026-12-08", "Example Optics", link],
+    ])
+    with pytest.raises(SystemExit) as stopped:
+        main(command(source, output, "--office", office))
+    assert stopped.value.code == 1
+    assert "--office requires an 'Issuing Office' or 'Office' column" in capsys.readouterr().err
+    assert output.read_bytes() == prior_report
+
+
 def test_posted_reads_uk_spreadsheet_dates_without_reformatting(tmp_path, capsys):
     source = tmp_path / "vet-postings.csv"
     output = tmp_path / "handoff.csv"

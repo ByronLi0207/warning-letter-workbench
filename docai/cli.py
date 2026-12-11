@@ -265,10 +265,12 @@ def _parser() -> argparse.ArgumentParser:
                         help="Last posting date, inclusive")
     posted.add_argument("--subject", action="append", default=[], metavar="TEXT",
                         help="Require this text in the subject. Repeat to require all terms.")
+    posted.add_argument("--office", action=_StoreOnce, metavar="NAME",
+                        help="Match the full issuing office name, ignoring case")
     posted.add_argument("--day-first", action="store_true",
                         help="Read slash dates in the input CSV as day/month/year")
     posted.add_argument("--keep-link-columns", action="store_true",
-                        help="Keep response and closeout link columns in CSV even when blank")
+                        help="Keep response and closeout link columns even when blank")
     posted.add_argument("--output", action=_StoreOnce, type=Path, required=True, help="Output .csv or .xlsx file")
     posted.set_defaults(handler=posted_letters)
 
@@ -284,7 +286,7 @@ def _parser() -> argparse.ArgumentParser:
     listing.add_argument("--saved-at", action=_StoreOnce, metavar="TIMESTAMP",
                          help="When the FDA pages were saved, as ISO 8601 with a time zone (XLSX only)")
     listing.add_argument("--keep-link-columns", action="store_true",
-                         help="Keep response and closeout link columns in CSV even when blank")
+                         help="Keep response and closeout link columns even when blank")
     listing.add_argument("--output", action=_StoreOnce, type=Path, required=True, help="Output .csv or .xlsx file")
     listing.set_defaults(handler=posted_list)
 

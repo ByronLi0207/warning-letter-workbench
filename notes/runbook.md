@@ -236,8 +236,8 @@ uv run docai posted --help
 
 ```text
 usage: docai posted [-h] --input INPUT --start YYYY-MM-DD --end YYYY-MM-DD
-                    [--subject TEXT] [--day-first] [--keep-link-columns]
-                    --output OUTPUT
+                    [--subject TEXT] [--office NAME] [--day-first]
+                    [--keep-link-columns] --output OUTPUT
 
 options:
   -h, --help           show this help message and exit
@@ -246,9 +246,9 @@ options:
   --end YYYY-MM-DD     Last posting date, inclusive
   --subject TEXT       Require this text in the subject. Repeat to require all
                        terms.
+  --office NAME        Match the full issuing office name, ignoring case
   --day-first          Read slash dates in the input CSV as day/month/year
-  --keep-link-columns  Keep response and closeout link columns in CSV even
-                       when blank
+  --keep-link-columns  Keep response and closeout link columns even when blank
   --output OUTPUT      Output .csv or .xlsx file
 ```
 
@@ -299,9 +299,22 @@ Wrote build/vet-week.xlsx.
 
 Leave out `--subject` to export every letter in the range. When given more than once, all terms must appear in the subject, ignoring case.
 
-Use the UTF-8 CSV for reuse. Use `--output build/posted-range.xlsx` to share a workbook with sortable dates and clickable links. Company names, offices and subjects wrap within their cells. The Notes sheet lists the date range and subject terms once.
+Use the UTF-8 CSV for reuse. Use `--output build/posted-range.xlsx` to share a workbook with sortable dates and clickable links. Company names, offices and subjects wrap within their cells. The Notes sheet lists the date range and filters.
 
-Both formats omit columns that are blank across all exported letters and keep the standard header when no letters match. For a monthly CSV join on `Warning Letter URL`, add `--keep-link-columns` to `posted` or `posted-list`. This keeps the `Response Letter URL` and `Closeout Letter URL` headers in each CSV.
+Both formats omit columns that are blank across all exported letters and keep the standard header when no letters match. Add `--keep-link-columns` to `posted` or `posted-list` to retain `Response Letter URL` and `Closeout Letter URL` in CSV and XLSX handoffs even when both columns are empty.
+
+Use `--office` to match the full issuing office name, ignoring case, alongside any subject terms. The [fictional device monitoring export](../examples/device-office-monitoring.csv) has a separate internal `Office` column, which is used as a fallback only when `Issuing Office` is absent.
+
+```sh
+uv run docai posted --input examples/device-office-monitoring.csv \
+  --start 2026-12-02 --end 2026-12-08 --office "Center for Devices and Radiological Health" \
+  --keep-link-columns --output build/device-office-week.xlsx
+```
+
+```text
+Selected 3 of 5 letters posted from 2026-12-02 through 2026-12-08 (7 input rows).
+Wrote build/device-office-week.xlsx.
+```
 
 Pass a CSV of real FDA links directly to [the collector](#collect-a-list-of-fda-links).
 

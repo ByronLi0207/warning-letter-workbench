@@ -30,17 +30,18 @@ REQUIRED_COLUMNS = ("Posted Date", "Company Name", "Warning Letter URL")
 OPTIONAL_LINK_COLUMNS = ("Response Letter URL", "Closeout Letter URL")
 LINK_COLUMNS = ("Warning Letter URL", *OPTIONAL_LINK_COLUMNS)
 DATE_COLUMNS = ("Posted Date", "Letter Issue Date")
+EXACT_FIRST_COLUMNS = (*DATE_COLUMNS, "Issuing Office")
 OUTPUT_COLUMNS = [
     *DATE_COLUMNS, "Company Name", "Issuing Office", "Subject", *LINK_COLUMNS, "Posting Lag (days)",
 ]
 HEADER_NAMES = {
     name: label
     for label, aliases in INPUT_COLUMNS.items()
-    for name in (label.casefold(), *(aliases if label not in DATE_COLUMNS else ()))
+    for name in (label.casefold(), *(aliases if label not in EXACT_FIRST_COLUMNS else ()))
 }
-TRACKER_HEADER_FALLBACKS = {
+FALLBACK_HEADERS = {
     alias: label
-    for label in DATE_COLUMNS
+    for label in EXACT_FIRST_COLUMNS
     for alias in INPUT_COLUMNS[label]
 } | {
     "date posted": "Posted Date",
@@ -52,7 +53,7 @@ TRACKER_HEADER_FALLBACKS = {
 def _header_columns(source: Path, line: int, headers: list[str]) -> dict[str, int]:
     normalized_headers = [" ".join(_normalized(header).replace("_", " ").split()) for header in headers]
     header_names = HEADER_NAMES | {
-        alias: label for alias, label in TRACKER_HEADER_FALLBACKS.items()
+        alias: label for alias, label in FALLBACK_HEADERS.items()
         if label.casefold() not in normalized_headers
     }
     columns = {}
@@ -121,12 +122,6 @@ def _subject_terms(subjects: list[str]) -> list[str]:
     return terms
 
 
-def _fixed_link_columns(keep: bool, suffix: str) -> tuple[str, ...]:
-    if keep and suffix != ".csv":
-        raise ValueError("--keep-link-columns requires CSV output. Use --output with a .csv filename.")
-    return OPTIONAL_LINK_COLUMNS if keep else ()
-
-
 def _saved_timestamp(raw: str | None) -> str:
     if raw is None:
         return "Not supplied"
@@ -143,11 +138,15 @@ def posted_letters(args: Namespace) -> int:
     start, end = _posting_window(args, iso_only=args.day_first)
     terms = _subject_terms(args.subject)
     subject_terms = [_normalized(term) for term in terms]
+    office = args.office.strip() if args.office is not None else None
+    if office == "":
+        raise ValueError("--office must contain an issuing office name.")
+    office_key = _normalized(office) if office is not None else None
     source, output = args.input, args.output
     suffix = output.suffix.casefold()
     if suffix not in (".csv", ".xlsx"):
         raise ValueError("--output must end in .csv or .xlsx.")
-    fixed_columns = _fixed_link_columns(args.keep_link_columns, suffix)
+    fixed_columns = OPTIONAL_LINK_COLUMNS if args.keep_link_columns else ()
     if output.resolve() == source.resolve():
         raise ValueError("--output must differ from the input CSV.")
 
@@ -158,6 +157,8 @@ def posted_letters(args: Namespace) -> int:
         header_line, headers = next(((line, cells) for line, cells in rows if any(cell.strip() for cell in cells)),
                                     (1, []))
         columns = _header_columns(source, header_line, headers)
+        if office_key is not None and "Issuing Office" not in columns:
+            raise ValueError(f"{source.name}: line {header_line}: --office requires an 'Issuing Office' or 'Office' column.")
         named_width = max(index for index, header in enumerate(headers, 1) if header.strip())
         for line, cells in rows:
             if not any(cell.strip() for cell in cells):
@@ -176,6 +177,8 @@ def posted_letters(args: Namespace) -> int:
             if not start <= posted <= end:
                 continue
             in_window += 1
+            if office_key is not None and _normalized(row["Issuing Office"]) != office_key:
+                continue
             subject = _normalized(row["Subject"])
             if not all(term in subject for term in subject_terms):
                 continue
@@ -200,6 +203,8 @@ def posted_letters(args: Namespace) -> int:
                 ("Posting window", f"{start} through {end}"),
                 ("Subject must contain all", " | ".join(terms) if terms else "No filter"),
             )
+            if office is not None:
+                notes += (("Issuing office", office),)
             if args.day_first:
                 notes += (("CSV slash dates", "Day/month/year"),)
             _write_xlsx(staged, source, header_line, output_columns, matches,
@@ -224,7 +229,7 @@ def posted_list(args: Namespace) -> int:
     suffix = output.suffix.casefold()
     if suffix not in (".csv", ".xlsx"):
         raise ValueError("--output must end in .csv or .xlsx.")
-    fixed_columns = _fixed_link_columns(args.keep_link_columns, suffix)
+    fixed_columns = OPTIONAL_LINK_COLUMNS if args.keep_link_columns else ()
     if args.saved_at is not None and suffix != ".xlsx":
         raise ValueError("--saved-at requires XLSX output. Use --output with an .xlsx filename.")
     saved_at = _saved_timestamp(args.saved_at)
@@ -288,7 +293,8 @@ def posted_list(args: Namespace) -> int:
                     (date.fromisoformat(row["Posted Date"]) - date.fromisoformat(issued)).days if issued else None
                 )
             columns = [label for label in OUTPUT_COLUMNS
-                       if not matches or any(row[label] not in (None, "") for _, _, row in matches)]
+                       if label in fixed_columns or not matches
+                       or any(row[label] not in (None, "") for _, _, row in matches)]
             workbook_rows = [(line, {label: row[label] for label in columns}) for _, line, row in matches]
             locations = {index: f"{source.name}: data row {line}"
                          for index, (source, line, _) in enumerate(matches)}

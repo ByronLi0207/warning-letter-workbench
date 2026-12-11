@@ -151,6 +151,32 @@ def test_posted_list_writes_a_handoff_when_no_letters_match(tmp_path):
     assert metadata["Row counts"] == "1 input row, 1 letter in window, 0 exported"
 
 
+def test_posted_list_can_keep_empty_follow_up_link_columns_in_workbook(tmp_path):
+    source = tmp_path / "device-postings.json"
+    default_workbook = tmp_path / "device-default.xlsx"
+    fixed_workbook = tmp_path / "device-fixed.xlsx"
+    letter = "https://example.org/letters/00381"
+    save_page(source, [["11/21/2026", "11/18/2026", f'<a href="{letter}">Example Moss Device Lab</a>',
+                        "CDRH", "Medical Device", "", "", ""]])
+
+    assert main(handoff(default_workbook, source)) == 0
+    with ZipFile(default_workbook) as book:
+        sheet = ElementTree.fromstring(book.read("xl/worksheets/sheet1.xml"))
+    header, _, _ = table_and_metadata(sheet)
+    assert [entry.text for entry in header.findall("{*}c/{*}is/{*}t")] == HEADERS[:6] + HEADERS[8:]
+
+    assert main(handoff(fixed_workbook, source, options=("--keep-link-columns",))) == 0
+    with ZipFile(fixed_workbook) as book:
+        sheet = ElementTree.fromstring(book.read("xl/worksheets/sheet1.xml"))
+        relationships = ElementTree.fromstring(book.read("xl/worksheets/_rels/sheet1.xml.rels"))
+    header, (record,), _ = table_and_metadata(sheet)
+    assert [entry.text for entry in header.findall("{*}c/{*}is/{*}t")] == HEADERS
+    assert all(cell(record, column) is None or not cell(record, column).findtext("{*}is/{*}t")
+               for column in ("G", "H"))
+    assert [link.attrib["ref"] for link in sheet.findall(".//{*}hyperlink")] == [f"F{record.attrib['r']}"]
+    assert [link.attrib["Target"] for link in relationships] == [letter]
+
+
 def test_xlsx_limits_report_the_original_saved_page_and_keep_the_prior_report(tmp_path, capsys):
     first, second = tmp_path / "first.json", tmp_path / "second.json"
     workbook = tmp_path / "qa-november.xlsx"
