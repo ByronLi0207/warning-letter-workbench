@@ -350,10 +350,8 @@ async function main() {
     }
     assert.equal(await page.getByText("Sampled letters by issue month", { exact: true }).count(), 0,
       "Monthly sample counts belong in the sample overview PDF.");
-    const overview = page.locator("#snapshot-dates + p")
-      .getByRole("link", { name: "Sample overview (PDF)", exact: true });
-    assert(await overview.isVisible(), "The sample overview link belongs next to the sample coverage.");
-    assert.equal(await overview.getAttribute("href"), "sample-overview.pdf");
+    assert.equal(await page.locator('a[href$="sample-overview.pdf"]').count(), 0,
+      "The sample overview link belongs in the runbook.");
     if (manifest.analyst_review) {
       await checkPrivateReview(page);
       assert.deepEqual(pageErrors, [], "Private review raised an unhandled browser error.");

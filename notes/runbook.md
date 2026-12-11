@@ -36,7 +36,7 @@ uv run docai demo --details
 ```text
 Extracted 119 letters, routed 147 fields to review.
 Open build/index.html in your browser.
-Pinned bundle directory: build/.docai-bundles/version-23f45b233868770d7272227dbe972eda5c167fdad53875d88893dcbb239cd98c
+Pinned bundle directory: build/.docai-bundles/version-68211527b6cbcb012cb826cd12b468eb0dda1b9ab856e6c5678caa4138368c4b
 ```
 
 The version path depends on the build. The demo prints the first two lines when run without `--details`.
@@ -328,7 +328,7 @@ The audit checks the tracked tree, rebuilt bundle, screenshot text and all reach
 
 ## Known limitations
 
-- **Sampling and reporting.** These results describe the frozen sample from the observed FDA archive frame. Posting lags, live index pagination, acquisition failures and reliance on available HTML bodies affect coverage. Monthly counts give volume within the sample.
+- **Sampling and reporting.** These results describe the frozen sample from the observed FDA archive frame. Posting lags, live index pagination, acquisition failures and reliance on available HTML bodies affect coverage. The [sample overview (PDF)](../docs/sample-overview.pdf) shows counts within the sample by issue month.
 - **Issue-date framing.** A source warning letter reflects FDA allegations at the date of issue. Responses, corrections, amendments and closeouts can change its status. A warning letter count has no inspected-firm denominator.
 - **Source formats.** The collector parses public FDA HTML. Scanned attachments, image-only letters, tables with nonstandard layout and future template changes can leave values or evidence incomplete.
 - **Product classification.** The category field assigns one primary label. Multi-product and marketing-claim letters can support several interpretations.
