@@ -132,10 +132,11 @@ def _wrapped_lines(text: str, width: int) -> int:
 
 
 def _write_xlsx(path: Path, source: Path, header_line: int, headers: list[str], matches, *,
-                links=(), dates=(), notes=(), layout=False, preamble=(), locations=None) -> None:
+                links=(), dates=(), notes=(), layout=False, preamble=(), locations=None, link_labels=None) -> None:
     from xlsxwriter import Workbook
     from xlsxwriter.exceptions import XlsxWriterException
 
+    link_labels = link_labels or {}
     try:
         options = {"tmpdir": str(path.parent), "constant_memory": True, "default_date_format": "yyyy-mm-dd"}
         with Workbook(path, options) as workbook:
@@ -177,10 +178,13 @@ def _write_xlsx(path: Path, source: Path, header_line: int, headers: list[str], 
                     if value is None:
                         continue
                     header = headers[column]
-                    if layout and isinstance(value, str):
-                        row_lines = max(row_lines, _wrapped_lines(value, widths[column]))
-                    if index and value and header in links:
-                        status = sheet.write_url(row_index, column, value, url_format, string=value if layout else None)
+                    is_link = index and value and header in links
+                    display = link_labels.get(header, value) if is_link else value
+                    if layout and isinstance(display, str):
+                        row_lines = max(row_lines, _wrapped_lines(display, widths[column]))
+                    if is_link:
+                        status = sheet.write_url(row_index, column, value, url_format,
+                                                 string=display if layout or header in link_labels else None)
                     elif index and header in dates and value >= "1900-01-01":
                         status = sheet.write_datetime(row_index, column, date.fromisoformat(value), date_format)
                     elif isinstance(value, int):

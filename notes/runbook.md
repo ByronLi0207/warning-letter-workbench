@@ -88,7 +88,7 @@ The sample overview uses the most recent complete month with sampled letters. Th
 
 Use `posted-list` to turn saved FDA listing pages into a UTF-8 CSV for `posted`. Repeat `--input` for each page in the date range. Both posting dates are included. The CSV puts the newest date first and keeps the warning, response, and closeout link addresses. Optional columns with no values are left out. The terminal shows the date range and row count once.
 
-If you need to download the list, open the [FDA Warning Letters list](https://www.fda.gov/inspections-compliance-enforcement-and-criminal-investigations/compliance-actions-and-activities/warning-letters) with the browser developer tools open to Network. Sort by Posted Date with the newest first. Find the `/datatables/views/ajax` request. Use Copy response and save it as a plain `.json` file. Save each page through the first page with a date older than the start date, or through the last page if all dates are newer.
+To download the list, open the [FDA Warning Letters list](https://www.fda.gov/inspections-compliance-enforcement-and-criminal-investigations/compliance-actions-and-activities/warning-letters) with the browser developer tools open to Network. Clear filters and sort by Posted Date with the newest first. Use Copy response on each `/datatables/views/ajax` request and save it as plain UTF-8 JSON. Record the request's `start` value for each page and the time you saved the list. Start at offset 0 and save consecutive pages until you see a posting older than your start date or reach the end of the list.
 
 The [example page](../examples/fda-list-example.json) contains five fictional rows, including letters just before and after the requested week. Run these commands from the repository root.
 
@@ -136,6 +136,58 @@ The Letters sheet records the input file, posting window, subject terms, timesta
 | --- | --- | --- | ---: |
 | [Example Glintmere Sterile Pharmaceutical Manufacturing and Testing Laboratory](https://example.org/letters/930006) | 2026-11-30 | 2026-11-18 | 12 |
 | [Example Wrenstone Dose Lab](https://example.org/letters/930043), [Response](https://example.org/responses/930043), [Closeout](https://example.org/closeouts/930043) | 2026-11-03 | 2026-10-27 | 7 |
+
+## Save a checked snapshot and compare follow-up changes
+
+Use `posted-snapshot` on [saved FDA list pages](#prepare-a-saved-fda-list). Pair each `--input` with its recorded `--offset` in page order. The command checks the offsets, list counts and descending posting dates, then saves the original rows with the source address, UTC save time, page count and coverage dates. The inclusive window is checked as of the save time. Use an end date on or before the UTC save date. The source defaults to the FDA Warning Letters list and can be supplied with `--list-url`.
+
+The two November pages and the prior page in `examples/` are fictional FDA-format data. The current pages contain 52 rows and go back past October 25. Save them as one file, then pass that file to `posted-list`. The workbook uses the snapshot's save time.
+
+```sh
+uv run docai posted-snapshot \
+  --input examples/fda-november-page-1-example.json --offset 0 \
+  --input examples/fda-november-page-2-example.json --offset 26 \
+  --start 2026-10-25 --end 2026-11-30 --saved-at 2026-12-09T18:00:00Z \
+  --output build/nov-snapshot.json
+uv run docai posted-list --input build/nov-snapshot.json \
+  --start 2026-11-01 --end 2026-11-30 --subject CGMP --subject "Finished Pharmaceuticals" \
+  --output build/nov-qa-from-snapshot.xlsx
+```
+
+```text
+Covered postings from 2026-10-25 through 2026-11-30 (52 raw rows across 2 pages). Oldest posting: 2026-10-24. Reached the end of the list.
+Wrote build/nov-snapshot.json.
+Selected 8 of 42 letters posted from 2026-11-01 through 2026-11-30 (52 input rows across 1 file).
+Wrote build/nov-qa-from-snapshot.xlsx.
+```
+
+For follow-up, save both versions far enough back to include the oldest letters you still track. The comparison checks for new letters in the current posting window. It also checks for newly filled response or closeout links on letters present in both snapshots through the current end date, including earlier postings. New letters carry their available links. For a letter present in both snapshots, the report shows the links added to previously empty cells. If the prior page ends partway through a date, unmatched letters on that date and earlier are reported as skipped.
+
+Use a UTF-8 tracking CSV with one row per `Warning Letter URL` and columns called `Owner` and `Disposition`. Copy the full original link address as the key. The [fictional tracking example](../examples/fda-followup-example.csv) uses team names as owners.
+
+```sh
+uv run docai posted-snapshot --input examples/fda-prior-page-example.json --offset 0 \
+  --start 2026-10-25 --end 2026-11-25 --saved-at 2026-11-25T18:00:00Z \
+  --output build/prior-snapshot.json
+uv run docai posted-changes --previous build/prior-snapshot.json --current build/nov-snapshot.json \
+  --tracking examples/fda-followup-example.csv --subject CGMP --subject "Finished Pharmaceuticals" \
+  --output build/nov-changes.xlsx
+```
+
+```text
+Covered postings from 2026-10-25 through 2026-11-25 (41 raw rows across 1 page). Oldest posting: 2026-10-24. Reached the end of the list.
+Wrote build/prior-snapshot.json.
+Found 1 new letter, 1 new response, 1 new closeout across 3 letters.
+Wrote build/nov-changes.xlsx.
+```
+
+The workbook records settings above the table and keeps the original addresses as clickable links. Use a `.csv` output filename when you need the full URLs in plain cells for a join. Both formats omit fields that are empty across all matches.
+
+| Warning letter | Posted date | Change | Owner | Disposition |
+| --- | --- | --- | --- | --- |
+| [930006](https://example.org/letters/930006) | 2026-11-30 | New letter | | |
+| [930027](https://example.org/letters/930027) | 2026-11-14 | New response | QA Operations | Review dissolution investigation |
+| [930050](https://example.org/letters/930050) | 2026-10-29 | New closeout | QA Compliance | Confirm closeout and archive |
 
 ## Make a posting-date handoff
 

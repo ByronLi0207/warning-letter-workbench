@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 from . import __version__
 from .export import _write_csv
 from .search import _csv_rows, _normalized, _write_xlsx
-from .source import ORIGIN, read_saved_archive_page
+from .source import ORIGIN, read_saved_archive_page, read_saved_archive_response
 
 
 INPUT_COLUMNS = {
@@ -203,10 +203,28 @@ def posted_list(args: Namespace) -> int:
         raise ValueError("--output must differ from the input files.")
 
     imported_at = datetime.now(UTC).isoformat(timespec="seconds").removesuffix("+00:00") + "Z"
+    capture_notes = ()
     by_url = {}
     total = 0
     for source in sources:
-        for line, row in read_saved_archive_page(source):
+        response = read_saved_archive_response(source)
+        if "snapshot" in response:
+            from .posted_snapshot import read_posted_snapshot
+
+            if len(sources) != 1:
+                raise ValueError("Pass one checked snapshot by itself, or pass the original FDA list pages.")
+            capture, rows = read_posted_snapshot(source, response)
+            if start.isoformat() < capture["posting_start"] or end.isoformat() > capture["posting_end"]:
+                raise ValueError(f"{source.name}: the requested dates fall outside its checked posting window "
+                                 f"({capture['posting_start']} through {capture['posting_end']}). "
+                                 "Use dates within that window or prepare a new snapshot.")
+            if args.saved_at is not None and saved_at != capture["saved_at"]:
+                raise ValueError(f"{source.name}: --saved-at differs from the snapshot save time. Omit --saved-at.")
+            saved_at = capture["saved_at"]
+            capture_notes = (("Saved FDA pages", str(capture["page_count"])),)
+        else:
+            rows = read_saved_archive_page(source, response)
+        for line, row in rows:
             total += 1
             where = f"{source.name}: data row {line}, column"
             posted = _list_date(row["Posted Date"], f"{where} 'Posted Date'")
@@ -250,6 +268,7 @@ def posted_list(args: Namespace) -> int:
                 ("Subject must contain all", " | ".join(terms) if terms else "No filter"),
                 ("Input files", ", ".join(source.name for source in sources)),
                 ("Saved at (UTC)", saved_at),
+                *capture_notes,
                 ("Imported at (UTC)", imported_at),
                 ("Row counts", f"{total} input {input_noun}, {len(by_url)} {window_noun} in window, "
                                f"{len(matches)} exported"),

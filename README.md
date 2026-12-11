@@ -37,7 +37,7 @@ Wrote matches.xlsx.
 | Collect letters by issue date | `uv run docai collect --start 2026-10-01 --end 2026-11-30 --limit 2` | [Date range](notes/runbook.md#collect-letters-by-date) |
 | Collect the infant formula case letters | `uv run docai collect --urls examples/infant-formula-urls.txt` | [Real-data case](docs/case-infant-formula.md) |
 
-The [usage guide](notes/runbook.md) has full commands and example output, including a [monthly QA handoff](notes/runbook.md#make-a-monthly-qa-handoff).
+The [usage guide](notes/runbook.md) has full commands and example output, including a [monthly QA handoff](notes/runbook.md#make-a-monthly-qa-handoff) and [checked snapshots and follow-up changes](notes/runbook.md#save-a-checked-snapshot-and-compare-follow-up-changes).
 
 ## Limits
 

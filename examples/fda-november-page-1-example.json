@@ -1,0 +1,33 @@
+{
+  "note": "Fictional example data. The companies and links are made up.",
+  "recordsTotal": 52,
+  "recordsFiltered": 52,
+  "data": [
+    ["2026-12-05", "12/3/2026", "<a href=\"https://example.org/letters/930001\">Example Ashglade Ingredient Works</a>", "CDER", "CGMP / Active Pharmaceutical Ingredients", "", "", ""],
+    ["12/4/2026", "<time datetime=\"2026-11-25T00:00:00Z\">11/25/2026</time>", "<a href=\"https://example.org/letters/930002\">Example Birchdrift Labeling Lab</a>", "CDER", "Finished Pharmaceuticals / Labeling", "", "", ""],
+    ["<time datetime=\"2026-12-03T00:00:00Z\">12/3/2026</time>", "Nov 17, 2026", "<a href=\"https://example.org/letters/930003\">Example Cloudbloom Device Lab</a>", "CDRH", "Medical Device / Quality System", "<a href=\"https://example.org/responses/930003\">Response Letter</a>", "", ""],
+    ["Dec 2, 2026", "2026-11-27", "<a href=\"https://example.org/letters/930004\">Example Dunesage Nutrition Plant</a>", "HFP", "CGMP / Dietary Supplements", "", "", ""],
+    ["2026-12-01", "11/19/2026", "<a href=\"https://example.org/letters/930005\">Example Elmfoam Veterinary Lab</a>", "CVM", "Unapproved New Animal Drugs", "", "", ""],
+    ["11/30/2026", "<time datetime=\"2026-11-18T00:00:00Z\">11/18/2026</time>", "<a href=\"https://example.org/letters/930006\">Example Glintmere Sterile Pharmaceutical Manufacturing and Testing Laboratory</a>", "Center for Drug Evaluation and Research (CDER), Office of Manufacturing Quality", "CGMP / Finished Pharmaceuticals / Sterile injectables, batch size 1,250 vials", "", "", ""],
+    ["<time datetime=\"2026-11-29T00:00:00Z\">11/29/2026</time>", "Nov 21, 2026", "<a href=\"https://example.org/letters/930007\">Example Grainmere Biologics Lab</a>", "CBER", "Biologics / Labeling", "", "", ""],
+    ["Nov 29, 2026", "2026-11-14", "<a href=\"https://example.org/letters/930008\">Example Hazelbrook Ingredient Works</a>", "CDER", "CGMP / Active Pharmaceutical Ingredients", "", "", ""],
+    ["2026-11-28", "11/24/2026", "<a href=\"https://example.org/letters/930009\">Example Inkfen Labeling Lab</a>", "CDER", "Finished Pharmaceuticals / Labeling", "", "", ""],
+    ["11/27/2026", "<time datetime=\"2026-11-16T00:00:00Z\">11/16/2026</time>", "<a href=\"https://example.org/letters/930010\">Example Juniperwash Device Lab</a>", "CDRH", "Medical Device / Quality System", "", "", ""],
+    ["<time datetime=\"2026-11-26T00:00:00Z\">11/26/2026</time>", "Nov 8, 2026", "<a href=\"https://example.org/letters/930011\">Example Kestrelbog Nutrition Plant</a>", "HFP", "CGMP / Dietary Supplements", "", "", ""],
+    ["Nov 25, 2026", "2026-11-18", "<a href=\"https://example.org/letters/930012\">Example Larchglen Veterinary Lab</a>", "CVM", "Unapproved New Animal Drugs", "<a href=\"https://example.org/responses/930012\">Response Letter</a>", "", ""],
+    ["2026-11-25", "11/16/2026", "<a href=\"https://example.org/letters/930013\">Example Bramblewick Tablet Plant</a>", "CDER", "CGMP / Finished Pharmaceuticals / Tablets", "", "", ""],
+    ["11/24/2026", "<time datetime=\"2026-11-21T00:00:00Z\">11/21/2026</time>", "<a href=\"https://example.org/letters/930014\">Example Northquill Biologics Lab</a>", "CBER", "Biologics / Labeling", "", "", ""],
+    ["<time datetime=\"2026-11-23T00:00:00Z\">11/23/2026</time>", "Nov 13, 2026", "<a href=\"https://example.org/letters/930015\">Example Ocherfeld Ingredient Works</a>", "CDER", "CGMP / Active Pharmaceutical Ingredients", "", "", ""],
+    ["Nov 22, 2026", "2026-11-19", "<a href=\"https://example.org/letters/930016\">Example Cloudrush Aseptic Works</a>", "CDER", "CGMP / Finished Pharmaceuticals / Sterility assurance", "", "", ""],
+    ["2026-11-21", "11/15/2026", "<a href=\"https://example.org/letters/930017\">Example Quillbank Device Lab</a>", "CDRH", "Medical Device / Quality System", "", "", ""],
+    ["11/21/2026", "<time datetime=\"2026-11-08T00:00:00Z\">11/8/2026</time>", "<a href=\"https://example.org/letters/930018\">Example Rainheath Nutrition Plant</a>", "HFP", "CGMP / Dietary Supplements", "", "", ""],
+    ["<time datetime=\"2026-11-20T00:00:00Z\">11/20/2026</time>", "Nov 18, 2026", "<a href=\"https://example.org/letters/930019\">Example Sedgecove Veterinary Lab</a>", "CVM", "Unapproved New Animal Drugs", "", "", ""],
+    ["Nov 19, 2026", "2026-11-10", "<a href=\"https://example.org/letters/930020\">Example Thistlequay Tobacco Supply</a>", "CTP", "Unauthorized Tobacco Products", "", "", ""],
+    ["2026-11-18", "11/13/2026", "<a href=\"https://example.org/letters/930021\">Example Duneglass Capsule Lab</a>", "CDER", "cGMP / Finished Pharmaceuticals / Capsules", "", "", ""],
+    ["11/18/2026", "<time datetime=\"2026-11-13T00:00:00Z\">11/13/2026</time>", "<a href=\"https://example.org/letters/930022\">Example Violetbank Ingredient Works</a>", "CDER", "CGMP / Active Pharmaceutical Ingredients", "", "", ""],
+    ["<time datetime=\"2026-11-17T00:00:00Z\">11/17/2026</time>", "Nov 5, 2026", "<a href=\"https://example.org/letters/930023\">Example Willowfield Labeling Lab</a>", "CDER", "Finished Pharmaceuticals / Labeling", "", "", ""],
+    ["Nov 16, 2026", "2026-10-28", "<a href=\"https://example.org/letters/930024\">Example Yarrowfen Device Lab</a>", "CDRH", "Medical Device / Quality System", "", "", ""],
+    ["2026-11-15", "11/7/2026", "<a href=\"https://example.org/letters/930025\">Example Ashglade Nutrition Plant</a>", "HFP", "CGMP / Dietary Supplements", "", "", ""],
+    ["11/14/2026", "<time datetime=\"2026-10-30T00:00:00Z\">10/30/2026</time>", "<a href=\"https://example.org/letters/930026\">Example Birchdrift Veterinary Lab</a>", "CVM", "Unapproved New Animal Drugs", "", "", ""]
+  ]
+}

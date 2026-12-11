@@ -14,8 +14,10 @@ from pathlib import Path
 from .evaluate import evaluate, format_metrics
 from .export import _csv_lines, export_records, read_jsonl, write_json
 from .extract import DEFAULT_THRESHOLD, extract
+from .followup import posted_changes
 from .frame import manifest_window, validate_source_frame
 from .posted import posted_letters, posted_list
+from .posted_snapshot import posted_snapshot
 from .search import search_letters
 from .snapshot import FRAME
 
@@ -248,7 +250,7 @@ def _parser() -> argparse.ArgumentParser:
 
     listing = commands.add_parser("posted-list", help="Export letters from saved FDA list pages")
     listing.add_argument("--input", action="append", type=Path, required=True,
-                         help="Saved FDA list JSON file. Repeat for each page.")
+                         help="Checked posted snapshot or saved FDA list JSON file. Repeat for raw pages.")
     listing.add_argument("--start", action=_StoreOnce, required=True, metavar="YYYY-MM-DD",
                          help="First posting date, inclusive")
     listing.add_argument("--end", action=_StoreOnce, required=True, metavar="YYYY-MM-DD",
@@ -261,6 +263,31 @@ def _parser() -> argparse.ArgumentParser:
                          help="Keep response and closeout link columns in CSV even when blank")
     listing.add_argument("--output", action=_StoreOnce, type=Path, required=True, help="Output .csv or .xlsx file")
     listing.set_defaults(handler=posted_list)
+
+    snapshot = commands.add_parser("posted-snapshot", help="Check saved FDA list coverage and save one JSON snapshot")
+    snapshot.add_argument("--input", action="append", type=Path, required=True,
+                          help="Saved FDA list JSON file. Repeat in page order.")
+    snapshot.add_argument("--offset", action="append", required=True, metavar="ROW",
+                          help="Starting row of each page, with the first at 0. Repeat for each --input.")
+    snapshot.add_argument("--start", action=_StoreOnce, required=True, metavar="YYYY-MM-DD",
+                          help="First posting date to cover, inclusive")
+    snapshot.add_argument("--end", action=_StoreOnce, required=True, metavar="YYYY-MM-DD",
+                          help="Last posting date to cover, inclusive")
+    snapshot.add_argument("--saved-at", action=_StoreOnce, required=True, metavar="TIMESTAMP",
+                          help="When the FDA pages were saved, as ISO 8601 with a time zone")
+    snapshot.add_argument("--list-url", action=_StoreOnce, metavar="URL",
+                          help="Source address (defaults to the FDA Warning Letters list)")
+    snapshot.add_argument("--output", action=_StoreOnce, type=Path, required=True, help="Output .json snapshot")
+    snapshot.set_defaults(handler=posted_snapshot)
+
+    changes = commands.add_parser("posted-changes", help="Compare two posted snapshots and carry over follow-up details")
+    changes.add_argument("--current", action=_StoreOnce, type=Path, required=True, help="Current posted snapshot JSON")
+    changes.add_argument("--previous", action=_StoreOnce, type=Path, required=True, help="Previous posted snapshot JSON")
+    changes.add_argument("--tracking", action=_StoreOnce, type=Path, required=True, help="Follow-up CSV keyed by letter URL")
+    changes.add_argument("--subject", action="append", default=[], metavar="TEXT",
+                         help="Require this text in the subject. Repeat to require all terms.")
+    changes.add_argument("--output", action=_StoreOnce, type=Path, required=True, help="Output .csv or .xlsx file")
+    changes.set_defaults(handler=posted_changes)
 
     refresh = commands.add_parser("collect", help="Collect and cache public FDA letters")
     refresh.add_argument("--start", type=date.fromisoformat, help="First issue date for archive collection")

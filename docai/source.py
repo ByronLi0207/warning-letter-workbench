@@ -191,8 +191,8 @@ def parse_archive_page(payload: bytes) -> tuple[list[dict], int, int]:
     return rows, int(response['recordsFiltered']), len(items)
 
 
-def read_saved_archive_page(path: Path) -> Iterable[tuple[int, dict[str, str]]]:
-    """Read a saved FDA listing response and keep its evidence link addresses."""
+def read_saved_archive_response(path: Path) -> dict:
+    """Read the raw rows and pagination fields from a saved FDA response."""
     repair = 'Save the FDA table response again as UTF-8 JSON.'
     try:
         response = json.loads(path.read_text(encoding='utf-8-sig'))
@@ -205,14 +205,21 @@ def read_saved_archive_page(path: Path) -> Iterable[tuple[int, dict[str, str]]]:
         raise ValueError(f'{path.name}: line {line}, column {column}: invalid UTF-8. {repair}') from error
     if not isinstance(response, dict) or not isinstance(response.get('data'), list):
         raise ValueError(f"{path.name}: line 1, column 'data': expected the FDA list of rows. {repair}")
+    return response
 
+
+def saved_archive_rows(path: Path, data: list, *, require_records: bool = False) -> Iterable[tuple[int, dict[str, str]]]:
+    """Read FDA list cells and keep the addresses of their links."""
+    repair = 'Save the FDA table response again as UTF-8 JSON.'
     columns = ('Posted Date', 'Letter Issue Date', 'Company Name', 'Issuing Office', 'Subject',
                'Response Letter URL', 'Closeout Letter URL')
-    for line, cells in enumerate(response['data'], 1):
+    for line, cells in enumerate(data, 1):
         where = f'{path.name}: data row {line}, column'
         if not isinstance(cells, list):
             raise ValueError(f"{where} 'Posted Date': expected a list of cells. {repair}")
         if all(cell is None or isinstance(cell, str) and not cell.strip() for cell in cells):
+            if require_records:
+                raise ValueError(f"{where} 'Posted Date': the saved row is blank. {repair}")
             continue
         if len(cells) < len(columns):
             raise ValueError(f'{where} {columns[len(cells)]!r}: missing field. {repair}')
@@ -237,6 +244,13 @@ def read_saved_archive_page(path: Path) -> Iterable[tuple[int, dict[str, str]]]:
                 link = _LINK.search(cell) if label.endswith(' URL') else None
                 row[label] = unescape(link[1]).strip() if link else text
         yield line, row
+
+
+def read_saved_archive_page(path: Path, response: dict | None = None) -> Iterable[tuple[int, dict[str, str]]]:
+    """Read a saved FDA listing response and keep its evidence link addresses."""
+    if response is None:
+        response = read_saved_archive_response(path)
+    yield from saved_archive_rows(path, response['data'])
 
 
 class _LetterHTML(HTMLParser):

@@ -1,0 +1,156 @@
+import csv
+import json
+from pathlib import Path
+from xml.etree import ElementTree
+from zipfile import ZipFile
+
+import pytest
+
+from docai.cli import main
+
+
+NEW_KEY = "https://example.org/letters/00123?case=00123&view=qa"
+OLD_KEY = "https://example.org/letters/00124-long-warning-letter-address-for-qa-handoff"
+OLDEST_KEY = "https://example.org/letters/00125"
+REPLY = "https://example.org/responses/00124"
+CLOSEOUT = "https://example.org/closeouts/00124"
+OLDEST_CLOSEOUT = "https://example.org/closeouts/00125"
+
+
+def _row(posted, key, *, subject="CGMP / Finished Pharmaceuticals", response="", closeout=""):
+    return [posted, "", f'<a href="{key.replace("&", "&amp;")}">Example Fen QA Lab</a>', "CDER", subject,
+            f'<a href="{response}">Response</a>' if response else "",
+            f'<a href="{closeout}">Closeout</a>' if closeout else "", ""]
+
+
+def _capture(path, rows, start, end, time):
+    source = path.with_suffix(".page.json")
+    source.write_text(json.dumps({"recordsFiltered": 20, "recordsTotal": 20, "data": rows}), encoding="utf-8")
+    assert main(["posted-snapshot", "--input", str(source), "--offset", "0", "--start", start, "--end", end,
+                 "--saved-at", time, "--output", str(path)]) == 0
+    return path
+
+
+@pytest.fixture
+def comparison_inputs(tmp_path):
+    previous = _capture(tmp_path / "previous.json", [
+        _row("11/14/2026", OLD_KEY),
+        _row("Nov 11, 2026", "https://example.org/letters/00126", response="https://example.org/responses/original"),
+        _row("11/2/2026", OLDEST_KEY),
+    ], "2026-11-03", "2026-11-25", "2026-11-25T12:00:00-08:00")
+    current_rows = [
+        _row("12/3/2026", "https://example.org/letters/outside"),
+        _row("Nov 30, 2026", NEW_KEY, subject="CGMP / Finished Pharmaceuticals / New Batch",
+             response="https://example.org/responses/00123"),
+        _row("11/18/2026", "https://example.org/letters/other", subject="CGMP / Active Ingredients"),
+        _row("2026-11-14", OLD_KEY, response=REPLY, closeout=CLOSEOUT),
+        _row("11/11/2026", "https://example.org/letters/00126", response="https://example.org/responses/replacement"),
+        _row("11/2/2026", OLDEST_KEY, closeout=OLDEST_CLOSEOUT),
+        _row("11/2/2026", "https://example.org/letters/date-not-fully-covered"),
+        _row("10/28/2026", "https://example.org/letters/before-window"),
+    ]
+    current = _capture(tmp_path / "current.json", current_rows, "2026-11-01", "2026-11-30", "2026-12-04T20:00:00Z")
+    tracking = tmp_path / "tracking.csv"
+    with tracking.open("w", encoding="utf-8-sig", newline="") as handle:
+        csv.writer(handle).writerows([
+            ["  WARNING Letter_URL  ", " Assigned   To ", " STATUS ", "Local ID"],
+            [OLD_KEY, " QA Operations – Sterile ", "Review 1,250 vials", "0007"],
+            [],
+            ["", "", "", ""],
+            [OLDEST_KEY, "QA Compliance", "Archive when confirmed", "0009"],
+        ])
+    return previous, current, tracking, current_rows
+
+
+def _changes(output, previous, current, tracking, *, subject=("CGMP", "Finished Pharmaceuticals")):
+    terms = [argument for term in subject for argument in ("--subject", term)]
+    return ["posted-changes", "--previous", str(previous), "--current", str(current), "--tracking", str(tracking),
+            *terms, "--output", str(output)]
+
+
+def test_changes_join_by_original_url_and_keep_late_follow_up_on_old_dates(tmp_path, capsys, comparison_inputs):
+    previous, current, tracking, _ = comparison_inputs
+    output = tmp_path / "changes.csv"
+    capsys.readouterr()
+    assert main(_changes(output, previous, current, tracking)) == 0
+    summary, skipped, destination = capsys.readouterr().out.splitlines()
+    # By inspection of the two source tables: 00123 is absent from the prior list. 00124 gains two links,
+    # 00125 gains one link, and replacing 00126's already present response does not add an event.
+    assert summary == "Found 1 new letter, 1 new response, 2 new closeouts across 3 letters."
+    assert skipped == "Skipped 1 letter without prior coverage."
+    assert Path(destination.removeprefix("Wrote ").removesuffix(".")) == output
+    assert output.read_bytes().startswith(b"\xef\xbb\xbf")
+    with output.open(encoding="utf-8-sig", newline="") as handle:
+        reader = csv.reader(handle)
+        assert next(reader) == ["Posted Date", "Company Name", "Change", "Warning Letter URL",
+                                "Owner", "Disposition", "Response Letter URL", "Closeout Letter URL"]
+        assert list(reader) == [
+            ["2026-11-30", "Example Fen QA Lab", "New letter", NEW_KEY, "", "",
+             "https://example.org/responses/00123", ""],
+            ["2026-11-14", "Example Fen QA Lab", "New response, New closeout", OLD_KEY,
+             "QA Operations – Sterile", "Review 1,250 vials", REPLY, CLOSEOUT],
+            ["2026-11-02", "Example Fen QA Lab", "New closeout", OLDEST_KEY, "QA Compliance",
+             "Archive when confirmed", "", OLDEST_CLOSEOUT],
+        ]
+
+
+def test_changes_workbook_has_clickable_short_links_and_includes_earlier_changes(tmp_path, comparison_inputs):
+    previous, _, tracking, current_rows = comparison_inputs
+    current = _capture(tmp_path / "current-short-window.json", current_rows, "2026-11-15", "2026-11-30",
+                       "2026-12-04T20:00:00Z")
+    output = tmp_path / "changes.xlsx"
+    assert main(_changes(output, previous, current, tracking)) == 0
+    with ZipFile(output) as book:
+        sheet = ElementTree.fromstring(book.read("xl/worksheets/sheet1.xml"))
+        relationships = ElementTree.fromstring(book.read("xl/worksheets/_rels/sheet1.xml.rels"))
+    rows = sheet.findall(".//{*}sheetData/{*}row")
+    text_rows = [[part.text for part in row.findall("{*}c/{*}is/{*}t")] for row in rows]
+    assert ["New letters posted", "2026-11-15 through 2026-11-30"] in text_rows
+    assert ["Previous snapshot", "previous.json | 2026-11-25T20:00:00Z | After 2026-11-02"] in text_rows
+    assert ["Tracking file", "tracking.csv"] in text_rows
+    assert ["Example Fen QA Lab", "New response, New closeout", "Letter", "QA Operations – Sterile", "Review 1,250 vials",
+            "Response", "Closeout"] in text_rows
+    assert {node.attrib["Target"] for node in relationships} == {
+        NEW_KEY, OLD_KEY, OLDEST_KEY, "https://example.org/responses/00123", REPLY, CLOSEOUT, OLDEST_CLOSEOUT,
+    }
+    data_rows = [row for row in rows if row.find("{*}c/{*}v") is not None]
+    # November 14 precedes November 30 by 16 calendar days and follows November 2 by 12.
+    dates = [int(row.findtext("{*}c/{*}v")) for row in data_rows]
+    assert [dates[0] - dates[1], dates[1] - dates[2]] == [16, 12]
+
+
+@pytest.mark.parametrize(("subject", "extra_header"), [("No matching subject", []), ("New Batch", ["Response Letter URL"])])
+def test_changes_omits_empty_optional_columns(tmp_path, comparison_inputs, subject, extra_header):
+    previous, current, tracking, _ = comparison_inputs
+    output = tmp_path / "changes.csv"
+    assert main(_changes(output, previous, current, tracking, subject=(subject,))) == 0
+    with output.open(encoding="utf-8-sig", newline="") as handle:
+        assert next(csv.reader(handle)) == ["Posted Date", "Company Name", "Change", "Warning Letter URL", *extra_header]
+
+
+@pytest.mark.parametrize(("data", "message"), [
+    ("Warning Letter URL,Owner\n", "line 1, column 'Disposition': required column is missing"),
+    (f"Warning Letter URL,Owner,Disposition\n{OLD_KEY},QA\n", "line 2, column 'Disposition': missing field"),
+    (f"Warning Letter URL,Owner,Disposition\n{OLD_KEY},QA,Review\n{OLD_KEY},Operations,Archive\n",
+     "line 3, column 'Warning Letter URL': duplicate letter from line 2"),
+])
+def test_changes_reports_bad_tracking_rows_without_replacing_output(tmp_path, capsys, comparison_inputs, data, message):
+    previous, current, tracking, _ = comparison_inputs
+    tracking.write_text(data, encoding="utf-8-sig")
+    output = tmp_path / "changes.csv"
+    output.write_bytes(b"existing output")
+    with pytest.raises(SystemExit) as stopped:
+        main(_changes(output, previous, current, tracking))
+    assert stopped.value.code == 1
+    assert f"tracking.csv: {message}" in capsys.readouterr().err
+    assert output.read_bytes() == b"existing output"
+
+
+def test_changes_rejects_swapped_snapshots(tmp_path, capsys, comparison_inputs):
+    previous, current, tracking, _ = comparison_inputs
+    output = tmp_path / "changes.csv"
+    with pytest.raises(SystemExit) as stopped:
+        main(_changes(output, current, previous, tracking))
+    assert stopped.value.code == 1
+    assert "use a --current snapshot saved after --previous" in capsys.readouterr().err
+    assert not output.exists()
