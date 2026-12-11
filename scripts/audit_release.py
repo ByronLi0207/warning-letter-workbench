@@ -113,9 +113,12 @@ def ocr_text_from_tsv(result):
         text = row["text"]
         if not text:
             continue
-        # Small disclosure triangles and a square logo can resemble isolated glyphs.
-        if len(CJK.findall(text)) == 1 and (float(row["conf"]) < 72 or int(row["height"]) < 12):
-            text = CJK.sub("", text)
+        cjk_count = len(CJK.findall(text))
+        if cjk_count:
+            # Interface icons can resemble isolated characters even at moderate confidence.
+            min_confidence = 80 if cjk_count == 1 else 72
+            if float(row["conf"]) < min_confidence or (cjk_count == 1 and int(row["height"]) <= 12):
+                text = CJK.sub("", text)
         lines.setdefault(tuple(row[column] for column in columns), []).append(text)
     return "\n".join(" ".join(words) for words in lines.values())
 

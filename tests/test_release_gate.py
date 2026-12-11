@@ -190,6 +190,23 @@ def test_ocr_keeps_legible_script_without_isolated_icon_misreads():
     assert "\u4e2d Example" in text
 
 
+def test_ocr_filters_dropdown_and_low_confidence_multi_character_misreads():
+    tsv = "\n".join([
+        "page_num\tblock_num\tpar_num\tline_num\theight\tconf\ttext",
+        "1\t16\t1\t1\t64\t76.738205\t\uc774",
+        "1\t17\t1\t1\t12\t81.711952\t\u3087",
+        "1\t80\t1\t1\t19\t42.141960\t\u3079\u3079",
+        "1\t81\t1\t1\t19\t75\t\ud55c\uad6d",
+        "1\t82\t1\t1\t19\t42\tExample\u3079\u3079",
+    ])
+
+    text = audit_release.ocr_text_from_tsv(tsv)
+
+    assert audit_release.scan_text(text, ())["cjk"] == 2
+    assert "\ud55c\uad6d" in text
+    assert "Example" in text
+
+
 def test_release_audit_rejects_protected_site_details_in_static_artifact(tmp_path, capsys):
     import json
 
