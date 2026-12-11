@@ -24,6 +24,19 @@ def read_csv(path):
         return list(reader), reader.fieldnames
 
 
+def test_saved_list_uses_displayed_posted_date_at_window_end(tmp_path):
+    page, entries = tmp_path / "list.json", tmp_path / "entries.csv"
+    save_page(page, [[
+        '<time datetime="2026-12-09T01:30:00Z">12/08/2026</time>',
+        "2026-12-01", '<a href="https://example.org/letters/001">Example Lab</a>',
+        "CDRH", "Medical Device", "", "",
+    ]])
+
+    assert main(posted_list(entries, page)) == 0
+    rows, _ = read_csv(entries)
+    assert [row["Posted Date"] for row in rows] == ["2026-12-08"]
+
+
 def test_saved_pages_keep_links_and_produce_a_posted_workbook(tmp_path, capsys):
     first_page, second_page = tmp_path / "first.json", tmp_path / "second.json"
     entries = tmp_path / "entries.csv"

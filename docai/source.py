@@ -223,7 +223,10 @@ def read_saved_archive_page(path: Path) -> Iterable[tuple[int, dict[str, str]]]:
             if not isinstance(cell, str):
                 raise ValueError(f'{where} {label!r}: expected text or an empty cell. {repair}')
             text = ' '.join(unescape(_TAG.sub(' ', cell)).split())
-            if label in ('Posted Date', 'Letter Issue Date'):
+            if label == 'Posted Date' and text:
+                # The displayed posting date can differ from the UTC calendar date.
+                row[label] = text
+            elif label in ('Posted Date', 'Letter Issue Date'):
                 stamp = _DATE.search(cell)
                 row[label] = stamp[1] if stamp else text
             elif label == 'Company Name':
