@@ -13,6 +13,7 @@ from pathlib import Path
 from jsonschema import Draft202012Validator
 
 from .extract import FIELDS
+from .privacy import PROTECTED_SOURCE_ID
 from .taxonomy import CATEGORIES, TOPICS
 
 FINGERPRINT_PATTERN = r"^v1:[a-f0-9]{64}$"
@@ -230,8 +231,8 @@ def export_records(records: list[dict], output: Path) -> int:
     return len(queue)
 
 
-def letters_csv_lines(records: list[dict]):
-    """Serialize the full letter export."""
+def letters_csv_lines(records: list[dict], *, legacy_source_ids: bool = False):
+    """Serialize the full letter export, leaving protected source links blank."""
     prefix = ["id", "source_url", "source_sha256", "subject"]
     reviewed = any("analyst_review" in field for record in records for field in record["fields"].values())
     review_columns = ([f"{name}_review_state" for name in FIELDS]
@@ -239,7 +240,9 @@ def letters_csv_lines(records: list[dict]):
     headers = prefix + [column for name in FIELDS
                         for column in (name, f"{name}_confidence", f"{name}_review_required")] + review_columns
     rows = (
-        [record[column] for column in prefix]
+        [record["id"],
+         "" if not legacy_source_ids and PROTECTED_SOURCE_ID.fullmatch(record["source_url"]) else record["source_url"],
+         record["source_sha256"], record["subject"]]
         + [cell for name in FIELDS for cell in _csv_field_values(name, record["fields"][name])]
         + [_review_state(record["fields"][name]) for name in FIELDS if reviewed]
         + [record["fields"][name].get("analyst_review", {}).get(key, "")

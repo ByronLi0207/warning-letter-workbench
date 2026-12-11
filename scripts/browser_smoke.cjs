@@ -68,13 +68,19 @@ async function checkLetterDownloads(page, candidateRow) {
     "An unfiltered download must include letters on every results page.");
   const fullDownload = await downloadCsv(page, "link", "Download full sample CSV", "letters.csv");
   assert.deepEqual(fs.readFileSync(fullDownload), fs.readFileSync(fullCsv));
+  const idColumn = allHeaders.indexOf("id");
+  const sourceColumn = allHeaders.indexOf("source_url");
+  for (const row of allRows) {
+    const source = byRecordId.get(row[idColumn]).source_url;
+    assert.equal(row[sourceColumn], officialSource.test(source) ? source : "",
+      "The full letter CSV must retain FDA links and leave protected source links blank.");
+  }
 
   const { fields } = byRecordId.get(candidateRow.id);
   const company = fields.company.value;
   const cfr = fields.cfr.value[0];
   const category = fields.category.value;
   const date = fields.letter_date.value;
-  const idColumn = allHeaders.indexOf("id");
   const hasCfr = values => values.cfr.value.some(value => value === cfr || value.startsWith(cfr + "."));
   async function checkDownloadFor(ids) {
     const expected = allRows.filter(row => ids.has(row[idColumn])).map(projected);
@@ -136,6 +142,9 @@ async function checkQueueFilters(page, reasons) {
   const companyInput = page.getByRole("searchbox", { name: "Company" });
   const clear = page.getByRole("button", { name: "Clear", exact: true });
   const field = fields.some(entry => entry.key === "topics") ? "topics" : fields[0].key;
+  const optionValues = select => select.locator("option").evaluateAll(options => options.map(option => option.value).sort());
+  assert.deepEqual(await optionValues(fieldSelect), ["", ...new Set(fields.map(entry => entry.key))].sort());
+  assert.deepEqual(await optionValues(reasonSelect), ["", ...new Set(reasons.values())].sort());
 
   await fieldSelect.selectOption(field);
   const fieldRows = await rows(page);
@@ -360,6 +369,8 @@ async function main() {
       console.log("Private browser smoke passed: accepted, corrected, and unresolved review states.");
       return;
     }
+    assert.equal(await page.locator("#review-state").count(), 0,
+      "The public view must omit the private review state filter.");
     await checkQueue(page, context);
     await page.setViewportSize({ width: 1440, height: 970 });
     await page.getByRole("button", { name: "All letters" }).click();

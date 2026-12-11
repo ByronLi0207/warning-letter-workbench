@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <meta name="description" content="Filter a sample of FDA warning letters and see the passages behind the extracted fields.">
-  <title>FDA warning letters | Warning Letter Workbench</title>
+  <title>warning-letter-workbench</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="styles.css">
   <script defer src="data.js"></script>
@@ -15,9 +15,9 @@
   <a class="skip-link" href="#archive">Skip to letter results</a>
   <header class="masthead">
     <div class="shell masthead-inner">
-      <a class="brand" href="index.html">Warning Letter Workbench</a>
+      <a class="brand" href="index.html">warning-letter-workbench</a>
       <nav class="exports" aria-label="Sample files">
-        <a href="letters.csv" download>Download full sample CSV</a>
+        <a href="letters.csv" download aria-describedby="csv-source-note">Download full sample CSV</a>
       </nav>
     </div>
   </header>
@@ -26,12 +26,14 @@
     <section id="archive" class="archive" aria-labelledby="page-title" tabindex="-1">
       <div class="archive-top">
         <div>
-          <h1 id="page-title">FDA warning letters</h1>
+          <h1 id="page-title">warning-letter-workbench</h1>
+          <p>Find FDA warning letters, read the passages behind extracted details, and download matching records.</p>
           <p id="snapshot-dates" class="snapshot-dates">Loading sample coverage</p>
-          <p id="topic-review-note" hidden>Every violation theme field goes to review by default because the rules can miss themes.</p>
+          <p id="topic-review-note" hidden>Every violation theme is listed in the review queue so you can check it against the letter.</p>
+          <p id="csv-source-note">Letter CSVs leave source links blank for records protected for privacy.</p>
           <p id="private-review-note" hidden></p>
         </div>
-        <div class="archive-tabs" aria-label="Letter view">
+        <div class="archive-tabs" role="group" aria-label="Letter view">
           <button type="button" id="mode-all" aria-pressed="true">All letters</button>
           <button type="button" id="mode-review" aria-pressed="false">Review queue <span id="queue-count"></span></button>
         </div>
@@ -40,11 +42,11 @@
       <form class="filters" id="filters" role="search" aria-label="Filter warning letters">
         <div class="filter">
           <label for="company">Company</label>
-          <input id="company" name="company" type="search" placeholder="Search company name" autocomplete="off">
+          <input id="company" name="company" type="search" placeholder="Search by name" autocomplete="off">
         </div>
         <div class="filter">
           <label for="citation">21 CFR citation</label>
-          <input id="citation" name="citation" type="search" placeholder="e.g. 111.70" autocomplete="off">
+          <input id="citation" name="citation" type="search" placeholder="e.g. 111.70" aria-errormessage="empty-state" autocomplete="off">
         </div>
         <div class="filter">
           <label for="category">Product category</label>
@@ -52,11 +54,11 @@
         </div>
         <div class="filter date-filter">
           <label for="date-from">Issued from</label>
-          <input type="text" id="date-from" name="dateFrom" placeholder="YYYY-MM-DD" autocomplete="off" maxlength="10">
+          <input type="text" id="date-from" name="dateFrom" placeholder="YYYY-MM-DD" aria-errormessage="empty-state" autocomplete="off" maxlength="10">
         </div>
         <div class="filter date-filter">
           <label for="date-to">Issued through</label>
-          <input type="text" id="date-to" name="dateTo" placeholder="YYYY-MM-DD" autocomplete="off" maxlength="10">
+          <input type="text" id="date-to" name="dateTo" placeholder="YYYY-MM-DD" aria-errormessage="empty-state" autocomplete="off" maxlength="10">
         </div>
         <button type="reset" class="reset">Clear</button>
         <div class="queue-filters" id="queue-filters" hidden>
@@ -73,20 +75,17 @@
 
       <div class="result-tools">
         <p id="result-status" role="status" aria-live="polite">Loading warning letters</p>
-        <button type="button" id="letter-export-filtered" class="csv-export" hidden>Download filtered letters CSV</button>
+        <button type="button" id="letter-export-filtered" class="csv-export" aria-describedby="csv-source-note" hidden>Download filtered letters CSV</button>
         <span class="queue-order" id="queue-order" hidden>Lowest confidence first</span>
         <div class="queue-exports" id="queue-exports" hidden>
           <button type="button" id="review-export-filtered" class="csv-export">Download filtered queue CSV</button>
           <a href="review-queue.csv" class="csv-export" download>Download full queue CSV</a>
         </div>
-        <label class="sort-label" id="review-state-label" for="review-state" hidden>Review state
-          <select id="review-state">
-            <option value="">All states</option>
-            <option value="Accepted">Accepted</option>
-            <option value="Corrected">Corrected</option>
-            <option value="Unresolved">Unresolved</option>
-          </select>
-        </label>
+        <template id="review-state-template">
+          <label class="sort-label" id="review-state-label" for="review-state">Review state
+            <select id="review-state"><option value="">All states</option></select>
+          </label>
+        </template>
         <label class="sort-label" id="sort-label" for="sort">Sort by
           <select id="sort">
             <option value="date-desc">Newest issued</option>

@@ -182,4 +182,5 @@ dialog::backdrop { background: rgb(0 0 0 / 35%); }
 @media (max-width: 420px) {
   .shell { width: calc(100% - 1.2rem); }
   .chart-bars { gap: 2px; }
+  .queue-filters { grid-template-columns: minmax(0, 1fr); }
 }

@@ -56,7 +56,7 @@ def pin_bundle(output: Path) -> Path:
 def _launcher_markup(link: str) -> str:
     return (
         "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n"
-        "<title>Warning Letter Workbench</title>\n"
+        "<title>warning-letter-workbench</title>\n"
         f"<script>location.replace('{link}' + location.hash);</script>\n"
         f"<noscript><meta http-equiv=\"refresh\" content=\"0; url={link}\"></noscript>\n"
         f"</head><body><p><a href=\"{link}\">Open snapshot</a></p></body></html>\n"
@@ -162,6 +162,8 @@ def _is_generated_static(output: Path, names: set[str]) -> bool:
         manifest = json.loads(read("source-manifest.json"))
         records = read_jsonl(output / "letters.jsonl")
         dashboard = json.loads(read("data.js").removeprefix("globalThis.DOCAI = ").removesuffix(";\n"))
+        index = read("index.html")
+        legacy = "<title>FDA warning letters | Warning Letter Workbench</title>" in index
         report, = reports
         pdf = (output / report).read_bytes()
         if "metrics.json" in names:
@@ -177,11 +179,13 @@ def _is_generated_static(output: Path, names: set[str]) -> bool:
             and manifest["review_fields"] == len(queue)
             and dashboard["records"] == records
             and pdf.startswith(b"%PDF-") and _STATIC_REPORTS[report] in pdf
-            and "<title>FDA warning letters | Warning Letter Workbench</title>" in read("index.html")
+            and (legacy or "<title>warning-letter-workbench</title>" in index)
             and "globalThis.DOCAI" in read("app.js") and ".masthead" in read("styles.css")
             and not (output / ".nojekyll").read_bytes()
             and json.loads(read("letter.schema.json"))["title"] == "Warning Letter Workbench record"
-            and (output / "letters.csv").read_bytes() == "".join(letters_csv_lines(records)).encode("utf-8")
+            and (output / "letters.csv").read_bytes() == "".join(
+                letters_csv_lines(records, legacy_source_ids=legacy)
+            ).encode("utf-8")
             and (output / "review-queue.csv").read_bytes() == "".join(review_queue_csv_lines(queue)).encode("utf-8")
             and (FRAME not in names or hashlib.sha256((output / FRAME).read_bytes()).hexdigest()
                  == manifest.get("population_sha256"))

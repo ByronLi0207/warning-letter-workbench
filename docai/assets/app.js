@@ -269,7 +269,6 @@ function initialize({records, summary, letters_csv: lettersCsv, review_queue: re
     const note = byId("private-review-note");
     note.textContent = `Private review view · ${accepted} accepted, ${corrected} corrected, ${escalated} escalated.`;
     note.hidden = false;
-    byId("review-state-label").hidden = false;
   }
   if (typeof summary.review_threshold === "number") {
     byId("confidence-note").textContent = "Confidence reflects rule strength. The score cutoff is "
@@ -306,12 +305,23 @@ function initialize({records, summary, letters_csv: lettersCsv, review_queue: re
   }
   const reviewFieldInput = byId("review-field");
   const reviewReasonInput = byId("review-reason");
-  for (const [select, values] of [[reviewFieldInput, labels], [reviewReasonInput, reasonLabels]]) {
+  for (const [select, values, available] of [
+    [reviewFieldInput, labels, new Set(reviewQueue.map(entry => entry.key))],
+    [reviewReasonInput, reasonLabels, new Set(reviewQueue.map(entry => entry.reason))],
+  ]) {
     for (const [value, label] of Object.entries(values)) {
-      const option = node("option", label);
-      option.value = value;
-      select.append(option);
+      if (available.has(value)) select.add(new Option(label, value));
     }
+  }
+  const availableStates = summary.analyst_review ? new Set(rows.flatMap(row => [...row.states])) : new Set();
+  const reviewStateLabel = availableStates.size
+    ? byId("review-state-template").content.firstElementChild.cloneNode(true) : null;
+  const reviewStateInput = reviewStateLabel?.querySelector("select");
+  if (reviewStateInput) {
+    for (const state of Object.values(analystStates)) {
+      if (availableStates.has(state)) reviewStateInput.add(new Option(state, state));
+    }
+    byId("sort-label").before(reviewStateLabel);
   }
 
   let page = 0;
@@ -332,7 +342,7 @@ function initialize({records, summary, letters_csv: lettersCsv, review_queue: re
     const query = sectionFallback ? section : citation;
     citationInput.setAttribute("aria-invalid", String(invalidCitation));
     const category = categoryInput.value;
-    const state = byId("review-state").value;
+    const state = reviewStateInput?.value;
     const fromInput = byId("date-from");
     const throughInput = byId("date-to");
     const from = fromInput.value.trim();
@@ -387,16 +397,16 @@ function initialize({records, summary, letters_csv: lettersCsv, review_queue: re
       : matching;
     const unit = section?.includes(".") ? "section" : "part";
     byId("result-status").textContent = status + (sectionFallback
-      ? ` · Searched by ${unit} ${section}. This input has no subsection citations for that ${unit}.`
+      ? ` · Searched by ${unit} ${section}. This sample has no subsection citations for that ${unit}.`
       : "");
     const empty = byId("empty-state");
     empty.hidden = size > 0;
-    empty.textContent = invalidCitation ? "Enter a 21 CFR part or section such as 1271.10."
-      : invalidDates ? "Enter a valid date in YYYY-MM-DD format."
-      : invalidRange ? "Choose an end date on or after the start date."
+    empty.textContent = invalidCitation ? "Enter a 21 CFR part or section, such as 1271.10 or 1,271.10."
+      : invalidDates ? "Enter a real date as year-month-day, for example 2026-11-30."
+      : invalidRange ? "Set Issued through to the same date as Issued from or a later date."
       : !rows.length ? "This sample contains no letters."
       : reviewOnly && !reviewQueue.length ? "This sample contains no flagged fields."
-      : "No " + noun + "s match these filters.";
+      : "No " + noun + "s match these filters. Change a filter or select Clear.";
 
     byId("pager").hidden = pageCount < 2;
     byId("page-indicator").textContent = "Page " + number.format(page + 1) + " of " + number.format(pageCount);
@@ -417,7 +427,7 @@ function initialize({records, summary, letters_csv: lettersCsv, review_queue: re
     byId("queue-exports").hidden = !reviewOnly;
     byId("letter-export-filtered").hidden = reviewOnly;
     byId("sort-label").hidden = reviewOnly;
-    byId("review-state-label").hidden = reviewOnly || !summary.analyst_review;
+    if (reviewStateLabel) reviewStateLabel.hidden = reviewOnly;
     byId("queue-order").hidden = !reviewOnly;
     byId("letter-headings").hidden = reviewOnly;
     byId("field-headings").hidden = !reviewOnly;
@@ -432,11 +442,11 @@ function initialize({records, summary, letters_csv: lettersCsv, review_queue: re
   form.addEventListener("input", firstPage);
   form.addEventListener("submit", event => event.preventDefault());
   form.addEventListener("reset", () => {
-    byId("review-state").value = "";
+    if (reviewStateInput) reviewStateInput.value = "";
     window.setTimeout(firstPage, 0);
   });
   byId("sort").addEventListener("change", firstPage);
-  byId("review-state").addEventListener("change", firstPage);
+  reviewStateInput?.addEventListener("change", firstPage);
   byId("mode-all").addEventListener("click", () => changeMode(false));
   byId("mode-review").addEventListener("click", () => changeMode(true));
   byId("letter-export-filtered").addEventListener("click", () => {
