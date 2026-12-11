@@ -1,5 +1,8 @@
 import csv
 import json
+import os
+import subprocess
+import sys
 from io import BytesIO
 from types import SimpleNamespace
 from urllib.error import HTTPError
@@ -91,6 +94,105 @@ def test_url_collection_is_paced_and_feeds_build_and_search(tmp_path, monkeypatc
     output = capsys.readouterr()
     assert "2025-03-20  Cedar Inlet Nutrition LLC" in output.out
     assert "Matched 1 of 2 letters." in output.out
+
+
+def test_collect_accepts_warning_letter_url_from_evidence_intake_csv(tmp_path, monkeypatch, capsys):
+    prefix = source.ORIGIN + source.LETTER_PATH
+    first, second = prefix + "cedar-inlet", prefix + "alder-bay"
+    requests = install_fda_fixture(monkeypatch, {
+        first: letter_page("Cedar Inlet Nutrition LLC", "2025-03-20", "111.70"),
+        second: letter_page("Alder Bay Products LLC", "2025-03-22", "111.75"),
+    })
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "intake.csv").write_text(
+        f"Intake ID,Topic,Warning Letter URL\n000091,Citations,{first}\n000092,Citations,{second}\n",
+        encoding="utf-8",
+    )
+
+    assert main(["collect", "--urls", "intake.csv", "--url-format", "csv", "--details"]) == 0
+    summary, details = read_details(capsys.readouterr().out)
+    assert summary == "Collected 2 of 2 URL-list entries."
+    assert [(row["line"], row["column"], row["source_url"]) for row in details] == [
+        ("2", "3", first), ("3", "3", second),
+    ]
+    assert [url for url, _ in requests] == [source.ROBOTS_URL, first, second]
+    letters = (tmp_path / "build/source/fda_letters.jsonl").read_text().splitlines()
+    assert [json.loads(letter)["source_url"] for letter in letters] == [first, second]
+
+
+def test_collect_keeps_support_for_plain_text_url_lists_with_csv_suffix(tmp_path, monkeypatch, capsys):
+    link = source.ORIGIN + source.LETTER_PATH + "cedar-inlet"
+    requests = install_fda_fixture(monkeypatch, {link: letter_page("Cedar Inlet Nutrition LLC", "2025-03-20", "111.70")})
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "saved.csv").write_text(link + "\n", encoding="utf-8")
+
+    assert main(["collect", "--urls", "saved.csv"]) == 0
+    assert capsys.readouterr().out == "Collected 1 of 1 URL-list entries.\n"
+    assert [url for url, _ in requests] == [source.ROBOTS_URL, link]
+
+
+def test_collect_csv_does_not_fill_blank_exact_url_from_a_conflicting_alias(tmp_path):
+    link = source.ORIGIN + source.LETTER_PATH + "cedar-inlet"
+    intake = tmp_path / "intaké.csv"
+    intake.write_bytes((
+        "Source URL,Intake ID,Warning Letter URL,Topic\r\n"
+        f'{link},000091,,"Révision, 1.234,50"\r\n'
+    ).encode("utf-8-sig"))
+
+    command = ["collect", "--urls", str(intake), "--url-format", "csv", "--details"]
+    result = subprocess.run([sys.executable, "-m", "docai.cli", *command], cwd=tmp_path,
+                            env={**os.environ, "PYTHONIOENCODING": "ascii"}, capture_output=True, text=True)
+    assert result.returncode == 1
+    assert "Source snapshot was not updated" in result.stderr
+    summary, [entry] = read_details(result.stdout)
+    assert summary == "Collected 0 of 1 URL-list entries."
+    assert (entry["file"], entry["line"], entry["column"]) == (r"intak\xe9.csv", "2", "3")
+    assert entry["source_url"] == ""
+    assert entry["status"] == "invalid"
+    assert not (tmp_path / "build/source/fda_letters.jsonl").exists()
+
+
+def test_collect_csv_accepts_source_url_fallback_and_tracks_physical_lines(tmp_path, monkeypatch, capsys):
+    link = source.ORIGIN + source.LETTER_PATH + "cedar-inlet"
+    requests = install_fda_fixture(monkeypatch, {link: letter_page("Cedar Inlet Nutrition LLC", "2025-03-20", "111.70")})
+    monkeypatch.chdir(tmp_path)
+    with (tmp_path / "intake.csv").open("w", encoding="utf-8-sig", newline="") as handle:
+        csv.writer(handle).writerows([
+            ["Intake ID", "Topic", "source_url"],
+            ["000091", "Révision\r\nCitations", link],
+            ["000092", "Duplicate", link + "/?from=queue#finding"],
+            ["000093", "Regional number", "1.234,50"],
+            ["000094", "Missing separator"],
+            ["000095", "Unquoted comma", link, "Extra cell"],
+        ])
+
+    assert main(["collect", "--urls", "intake.csv", "--url-format", "csv", "--details"]) == 1
+    summary, details = read_details(capsys.readouterr().out)
+    assert summary == "Collected 1 of 5 URL-list entries."
+    assert [(row["line"], row["column"], row["status"]) for row in details] == [
+        ("2", "3", "collected"), ("4", "3", "invalid"), ("5", "3", "invalid"),
+        ("6", "3", "invalid"), ("7", "4", "invalid"),
+    ]
+    assert "duplicate of line 2" in details[1]["reason"]
+    assert "Missing field" in details[3]["reason"]
+    assert "Unexpected field" in details[4]["reason"]
+    assert [url for url, _ in requests] == [source.ROBOTS_URL, link]
+
+
+@pytest.mark.parametrize("headers", ["Warning Letter URL,Warning Letter URL", "source_url,Source URL"])
+def test_collect_csv_rejects_ambiguous_url_headers(tmp_path, monkeypatch, capsys, headers):
+    requests = install_fda_fixture(monkeypatch, {})
+    intake = tmp_path / "intake.csv"
+    intake.write_text(headers + "\n", encoding="utf-8")
+    output = tmp_path / "snapshot.jsonl"
+    output.write_bytes(b"prior snapshot")
+
+    with pytest.raises(SystemExit) as stopped:
+        main(["collect", "--urls", str(intake), "--url-format", "csv", "--output", str(output)])
+    assert stopped.value.code == 1
+    assert "line 1, column 2: Keep one warning letter URL column." in capsys.readouterr().err
+    assert output.read_bytes() == b"prior snapshot"
+    assert requests == []
 
 
 @pytest.mark.parametrize("legacy_cache", [False, True], ids=["fresh-cache", "legacy-cache"])

@@ -191,6 +191,19 @@ The workbook records settings above the table and keeps the original addresses a
 | [930027](https://example.org/letters/930027) | 2026-11-14 | New response | QA Operations | Review dissolution investigation |
 | [930050](https://example.org/letters/930050) | 2026-10-29 | New closeout | QA Compliance | Confirm closeout and archive |
 
+For a docket handoff, add `--tracked-only` to limit rows and change counts to letters matched to the tracking CSV. Use the snapshots above and the [example docket export](../examples/docket-tracking.csv).
+
+```sh
+uv run docai posted-changes --previous build/prior-snapshot.json --current build/nov-snapshot.json \
+  --tracking examples/docket-tracking.csv --tracked-only --subject CGMP \
+  --subject "Finished Pharmaceuticals" --output build/docket-week.xlsx
+```
+
+```text
+Found 0 new letters, 1 new response, 1 new closeout across 2 letters.
+Wrote build/docket-week.xlsx.
+```
+
 In the December 2 to 8 device handoff, the [tracking export](../examples/fda-device-tracking-example.csv) includes both standard and fallback headers. The response and closeout rows carry case IDs `001045` and `001046` with the standard owner and disposition values.
 
 ```sh
@@ -213,7 +226,7 @@ Use the CSV from [Prepare a saved FDA list](#prepare-a-saved-fda-list) as input 
 
 If you already have a UTF-8 CSV for the full period, include `Posted Date`, `Company Name`, and `Warning Letter URL`. You can also include `Letter Issue Date`, `Issuing Office`, `Subject`, `Response Letter URL`, and `Closeout Letter URL`. Headers such as `posted_date`, `letter_date`, `source_url`, `Date Posted`, `Date Issued`, and `Warning Letter Link` also work. The FDA site's XLSX download contains only cell text. For missing link addresses, use the web list.
 
-In Excel, format date cells as `yyyy-mm-dd` and convert day-first text dates to `YYYY-MM-DD` before saving as **CSV UTF-8 (Comma delimited)**. Slash dates use U.S. month/day/year (`12/8/2026` is December 8). English month names such as `Dec 8, 2026` also work. Quote CSV values that contain commas. Blank rows are ignored.
+Save the workbook as **CSV UTF-8 (Comma delimited)**. Slash dates use U.S. month/day/year by default (`12/8/2026` is December 8). Add `--day-first` for a CSV whose slash dates use day/month/year. ISO dates and English month names such as `Dec 8, 2026` work in either mode. Standard date headers take precedence over fallback date headers. Quote CSV values that contain commas. Blank rows are ignored.
 
 The [example CSV](../examples/fda-posted-example.csv) contains fictional letters and links. From the repository root, view the available options.
 
@@ -223,7 +236,8 @@ uv run docai posted --help
 
 ```text
 usage: docai posted [-h] --input INPUT --start YYYY-MM-DD --end YYYY-MM-DD
-                    [--subject TEXT] [--keep-link-columns] --output OUTPUT
+                    [--subject TEXT] [--day-first] [--keep-link-columns]
+                    --output OUTPUT
 
 options:
   -h, --help           show this help message and exit
@@ -232,6 +246,7 @@ options:
   --end YYYY-MM-DD     Last posting date, inclusive
   --subject TEXT       Require this text in the subject. Repeat to require all
                        terms.
+  --day-first          Read slash dates in the input CSV as day/month/year
   --keep-link-columns  Keep response and closeout link columns in CSV even
                        when blank
   --output OUTPUT      Output .csv or .xlsx file
@@ -269,13 +284,26 @@ Wrote build/posted-range.csv.
 
 The newest posting comes first. Both dates in the range are included. For a weekly run, use seven days such as December 2 through 8. Start the next week on December 9. Lag counts calendar days from issue to posting and stays blank when the issue date is missing.
 
+The [UK veterinary monitoring export](../examples/veterinary-postings-uk.csv) uses day/month/year in both date columns. Supply the posting window in ISO format. The workbook's Notes sheet records the CSV date order.
+
+```sh
+uv run docai posted --input examples/veterinary-postings-uk.csv \
+  --start 2026-12-02 --end 2026-12-08 --subject "Unapproved New Animal Drugs" \
+  --day-first --output build/vet-week.xlsx
+```
+
+```text
+Selected 3 of 3 letters posted from 2026-12-02 through 2026-12-08 (5 input rows).
+Wrote build/vet-week.xlsx.
+```
+
 Leave out `--subject` to export every letter in the range. When given more than once, all terms must appear in the subject, ignoring case.
 
 Use the UTF-8 CSV for reuse. Use `--output build/posted-range.xlsx` to share a workbook with sortable dates and clickable links. Company names, offices and subjects wrap within their cells. The Notes sheet lists the date range and subject terms once.
 
 Both formats omit columns that are blank across all exported letters and keep the standard header when no letters match. For a monthly CSV join on `Warning Letter URL`, add `--keep-link-columns` to `posted` or `posted-list`. This keeps the `Response Letter URL` and `Closeout Letter URL` headers in each CSV.
 
-To [collect the selected letters](#collect-a-list-of-fda-links), copy the `Warning Letter URL` values for real FDA letters into a text file, one link per line.
+Pass a CSV of real FDA links directly to [the collector](#collect-a-list-of-fda-links).
 
 ## Collect a list of FDA links
 
@@ -290,9 +318,17 @@ uv run docai collect --urls examples/urls.txt
 Collected 2 of 2 URL-list entries.
 ```
 
-The [infant formula case](../docs/case-infant-formula.md) uses a list of three letters and exports matches for one subsection.
+For a UTF-8 CSV, pass `--url-format csv` and put the links in `Warning Letter URL`. The collector uses `source_url` or `Source URL` if the standard header is absent. The [infant formula evidence intake](../examples/formula-evidence-intake.csv) uses the three public letters in the [infant formula case](../docs/case-infant-formula.md).
 
-Add `--details` for a CSV after the summary with file, line, column, source URL, status and reason. When different links lead to the same final FDA letter, the collector keeps one letter and marks the other entries `merged`. The command exits with status 1 if any entry is invalid, failed or skipped.
+```sh
+uv run docai collect --urls examples/formula-evidence-intake.csv --url-format csv
+```
+
+```text
+Collected 3 of 3 URL-list entries.
+```
+
+Add `--details` for a CSV after the summary with file, physical line, column, source URL, status and reason. In CSV inputs, the column is the field number. When different links lead to the same final FDA letter, the collector keeps one letter and marks the other entries `merged`. The command exits with status 1 if any entry is invalid, failed or skipped.
 
 If the run publishes a snapshot, build and search it with these commands.
 

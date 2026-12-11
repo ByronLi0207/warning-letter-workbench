@@ -146,6 +146,8 @@ def posted_changes(args: Namespace) -> int:
         if posted > end or not all(term in subject for term in subject_terms):
             continue
         key = row[LETTER_URL]
+        if args.tracked_only and key not in tracking:
+            continue
         old = before.get(key)
         if old is None:
             if posted < start:
@@ -194,6 +196,8 @@ def posted_changes(args: Namespace) -> int:
                 ("Change counts", f"{summary} {skipped_note}" if skipped else summary),
                 ("Workbench version", __version__),
             )
+            if args.tracked_only:
+                preamble += (("Tracking scope", "Matched cases only"),)
             workbook_rows = [(line, {label: row[label] for label in columns}) for line, row in matches]
             locations = {index: f"{args.current.name}: data row {line}" for index, (line, _) in enumerate(matches)}
             _write_xlsx(staged, args.current, 1, columns, workbook_rows, dates=("Posted Date",),

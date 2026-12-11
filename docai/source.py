@@ -10,6 +10,7 @@ import tempfile
 import time
 import unicodedata
 from collections.abc import Iterable
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -29,6 +30,7 @@ from .privacy import (
     redact_letter_body, redact_public_text,
     redact_recipient_references,
 )
+from .search import _csv_rows
 from .snapshot import FRAME, publish_snapshot, validate_output_paths
 
 ORIGIN = 'https://www.fda.gov'
@@ -660,6 +662,61 @@ class URLResult:
     final_url: str = ''
 
 
+def _listed_url(text: str, line: int, column: int, seen: dict[str, int], *, location: str) -> URLResult:
+    result = URLResult(line, column)
+    try:
+        parsed = urlsplit(text)
+    except ValueError:
+        parsed = None
+    if parsed is None or parsed.scheme != 'https' or not parsed.netloc or re.search(r'[\s\\\x00-\x1f\x7f]', text):
+        result.reason = f'Paste one complete HTTPS FDA warning letter URL {location}.'
+    elif parsed.netloc.lower() not in {'fda.gov', 'www.fda.gov'}:
+        result.reason = 'Use the original link on fda.gov or www.fda.gov, without credentials or a port.'
+    elif not _LETTER_PAGE_PATH.fullmatch(parsed.path):
+        result.reason = 'Use the link to an individual FDA warning letter page.'
+    else:
+        url = ORIGIN + parsed.path.rstrip('/')
+        if url in seen:
+            result.reason = f'Remove this duplicate of line {seen[url]}.'
+        else:
+            seen[url] = line
+            result.source_url = url
+            result.status = 'pending'
+    return result
+
+
+def _read_url_csv(path: Path) -> list[URLResult]:
+    results = []
+    seen: dict[str, int] = {}
+    with closing(_csv_rows(path)) as rows:
+        header_line, headers = next(((line, cells) for line, cells in rows if any(cell.strip() for cell in cells)),
+                                    (1, []))
+        names = [header.strip().casefold() for header in headers]
+        columns = [index for index, name in enumerate(names) if name == 'warning letter url']
+        if not columns:
+            columns = [index for index, name in enumerate(names) if name in {'source_url', 'source url'}]
+        if not columns:
+            raise ValueError(f'{path.name}: line {header_line}: Add a Warning Letter URL column.')
+        if len(columns) > 1:
+            raise ValueError(f'{path.name}: line {header_line}, column {columns[1] + 1}: '
+                             'Keep one warning letter URL column.')
+        index = columns[0]
+        for line, cells in rows:
+            if not any(cell.strip() for cell in cells):
+                continue
+            if len(cells) < len(headers):
+                results.append(URLResult(line, len(cells) + 1,
+                                         reason='Missing field. Keep separators for empty cells.'))
+            elif len(cells) > len(headers):
+                results.append(URLResult(line, len(headers) + 1,
+                                         reason='Unexpected field. Quote values containing commas.'))
+            else:
+                results.append(_listed_url(cells[index].strip(), line, index + 1, seen, location='in this cell'))
+    if not results:
+        raise ValueError(f'{path.name}: line {header_line}, column {index + 1}: Add at least one FDA warning letter URL.')
+    return results
+
+
 def _read_url_list(path: Path) -> list[URLResult]:
     results = []
     seen: dict[str, int] = {}
@@ -672,39 +729,22 @@ def _read_url_list(path: Path) -> list[URLResult]:
         text = line.strip()
         if not text:
             continue
-        result = URLResult(number, len(line) - len(line.lstrip()) + 1)
-        results.append(result)
-        try:
-            parsed = urlsplit(text)
-        except ValueError:
-            parsed = None
-        if parsed is None or parsed.scheme != 'https' or not parsed.netloc or re.search(r'[\s\\\x00-\x1f\x7f]', text):
-            result.reason = 'Paste one complete HTTPS FDA warning letter URL on this line.'
-        elif parsed.netloc.lower() not in {'fda.gov', 'www.fda.gov'}:
-            result.reason = 'Use the original link on fda.gov or www.fda.gov, without credentials or a port.'
-        elif not _LETTER_PAGE_PATH.fullmatch(parsed.path):
-            result.reason = 'Use the link to an individual FDA warning letter page.'
-        else:
-            url = ORIGIN + parsed.path.rstrip('/')
-            if url in seen:
-                result.reason = f'Remove this duplicate of line {seen[url]}.'
-            else:
-                seen[url] = number
-                result.source_url = url
-                result.status = 'pending'
+        column = len(line) - len(line.lstrip()) + 1
+        results.append(_listed_url(text, number, column, seen, location='on this line'))
     if not results:
         raise ValueError(f'{path}: line 1, column 1: Add at least one FDA warning letter URL.')
     return results
 
 
 def collect_urls(path: Path, cache_dir: Path, output: Path, manifest: Path, *,
+                 csv_input: bool = False,
                  pacing_dir: Path | None = None,
                  reviewed_names_path: Path | None = None) -> tuple[list[URLResult], bool]:
     """Collect listed pages and report whether the run published a snapshot."""
     validate_output_paths(output, manifest)
     if path.resolve() in {target.resolve() for target in (output, manifest, manifest.with_name(FRAME))}:
         raise ValueError(f'{path}: Use a URL list separate from the collection outputs.')
-    results = _read_url_list(path)
+    results = _read_url_csv(path) if csv_input else _read_url_list(path)
     pending = [result for result in results if result.status == 'pending']
     if not pending:
         return results, False

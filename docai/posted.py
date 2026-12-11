@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 from . import __version__
 from .export import _write_csv
-from .search import _csv_rows, _normalized, _write_xlsx
+from .search import _csv_rows, _issue_date, _normalized, _write_xlsx
 from .source import ORIGIN, read_saved_archive_page, read_saved_archive_response
 
 
@@ -36,9 +36,13 @@ OUTPUT_COLUMNS = [
 HEADER_NAMES = {
     name: label
     for label, aliases in INPUT_COLUMNS.items()
-    for name in (label.casefold(), *aliases)
+    for name in (label.casefold(), *(aliases if label not in DATE_COLUMNS else ()))
 }
 TRACKER_HEADER_FALLBACKS = {
+    alias: label
+    for label in DATE_COLUMNS
+    for alias in INPUT_COLUMNS[label]
+} | {
     "date posted": "Posted Date",
     "date issued": "Letter Issue Date",
     "warning letter link": "Warning Letter URL",
@@ -70,14 +74,18 @@ def _header_columns(source: Path, line: int, headers: list[str]) -> dict[str, in
     return columns
 
 
-def _list_date(raw: str, where: str, *, allow_blank: bool = False) -> date | None:
+def _list_date(raw: str, where: str, *, allow_blank: bool = False, day_first: bool = False) -> date | None:
     if allow_blank and not raw:
         return None
-    for pattern in ("%Y-%m-%d", "%m/%d/%Y", "%b %d, %Y", "%B %d, %Y"):
+    slash_date = "%d/%m/%Y" if day_first else "%m/%d/%Y"
+    for pattern in ("%Y-%m-%d", slash_date, "%b %d, %Y", "%B %d, %Y"):
         try:
             return datetime.strptime(raw, pattern).date()
         except ValueError:
             continue
+    if day_first:
+        raise ValueError(f"{where}: enter a valid date as YYYY-MM-DD, day/month/year, or an English month name "
+                         "with day and year.")
     raise ValueError(f"{where}: enter a valid date as YYYY-MM-DD, U.S. month/day/year, or an English month name "
                      "with day and year. Convert day/month/year dates to YYYY-MM-DD before retrying.")
 
@@ -97,9 +105,10 @@ def _link(raw: str, where: str, *, allow_blank: bool = False) -> str:
     raise ValueError(f"{where}: Copy the link address from the FDA list. Use HTTPS or an FDA path starting with /.")
 
 
-def _posting_window(args: Namespace) -> tuple[date, date]:
-    start = _list_date(args.start.strip(), "--start")
-    end = _list_date(args.end.strip(), "--end")
+def _posting_window(args: Namespace, *, iso_only: bool = False) -> tuple[date, date]:
+    parse_date = _issue_date if iso_only else _list_date
+    start = parse_date(args.start.strip(), "--start")
+    end = parse_date(args.end.strip(), "--end")
     if start > end:
         raise ValueError("--start must be on or before --end.")
     return start, end
@@ -131,7 +140,7 @@ def _saved_timestamp(raw: str | None) -> str:
 
 
 def posted_letters(args: Namespace) -> int:
-    start, end = _posting_window(args)
+    start, end = _posting_window(args, iso_only=args.day_first)
     terms = _subject_terms(args.subject)
     subject_terms = [_normalized(term) for term in terms]
     source, output = args.input, args.output
@@ -163,14 +172,15 @@ def posted_letters(args: Namespace) -> int:
                 raise ValueError(f"{where} {len(headers) + 1}: unexpected field. Quote values containing commas.")
             row = {label: "" for label in INPUT_COLUMNS}
             row.update((label, cells[index].strip()) for label, index in columns.items())
-            posted = _list_date(row["Posted Date"], f"{where} 'Posted Date'")
+            posted = _list_date(row["Posted Date"], f"{where} 'Posted Date'", day_first=args.day_first)
             if not start <= posted <= end:
                 continue
             in_window += 1
             subject = _normalized(row["Subject"])
             if not all(term in subject for term in subject_terms):
                 continue
-            issued = _list_date(row["Letter Issue Date"], f"{where} 'Letter Issue Date'", allow_blank=True)
+            issued = _list_date(row["Letter Issue Date"], f"{where} 'Letter Issue Date'",
+                                allow_blank=True, day_first=args.day_first)
             row["Posted Date"] = posted.isoformat()
             row["Letter Issue Date"] = issued.isoformat() if issued else None
             row["Posting Lag (days)"] = (posted - issued).days if issued else None
@@ -190,6 +200,8 @@ def posted_letters(args: Namespace) -> int:
                 ("Posting window", f"{start} through {end}"),
                 ("Subject must contain all", " | ".join(terms) if terms else "No filter"),
             )
+            if args.day_first:
+                notes += (("CSV slash dates", "Day/month/year"),)
             _write_xlsx(staged, source, header_line, output_columns, matches,
                         links=LINK_COLUMNS, dates=DATE_COLUMNS, notes=notes, layout=True)
         else:

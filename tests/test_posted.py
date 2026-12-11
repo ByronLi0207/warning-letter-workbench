@@ -1,5 +1,8 @@
 import codecs
 import csv
+import os
+import subprocess
+import sys
 from datetime import date
 from xml.etree import ElementTree
 from zipfile import ZipFile
@@ -94,6 +97,119 @@ def test_posted_csv_omits_empty_columns_and_preserves_zero_lag(tmp_path):
             ["Posted Date", "Letter Issue Date", "Company Name", "Warning Letter URL", "Posting Lag (days)"],
             ["2026-12-04", "2026-12-04", "Example Lab", "https://example.org/letter/001", "0"],
         ]
+
+
+def test_posted_reads_uk_spreadsheet_dates_without_reformatting(tmp_path, capsys):
+    source = tmp_path / "vet-postings.csv"
+    output = tmp_path / "handoff.csv"
+    link = "https://example.org/letters/952008"
+    write_input(source, [
+        HEADERS,
+        ["09/12/2026", "04/12/2026", "Example Late Lab", "", "", "", "", link + "-late"],
+        ["08/12/2026", "03/12/2026", "Example Animal Health", "", "", "", "", link],
+        ["05/12/2026", "05/11/2026", "Example Pet Remedies", "", "", "", "", link + "-earlier"],
+    ])
+
+    assert main(command(source, output, "--day-first")) == 0
+    assert "Selected 2 of 2 letters" in capsys.readouterr().out
+    with output.open(encoding="utf-8-sig", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert [(row["Posted Date"], row["Letter Issue Date"], row["Posting Lag (days)"]) for row in rows] == [
+        ("2026-12-08", "2026-12-03", "5"),
+        ("2026-12-05", "2026-11-05", "30"),
+    ]
+
+
+def test_day_first_uses_standard_date_columns_even_when_aliases_disagree(tmp_path):
+    source = tmp_path / "uk.csv"
+    output = tmp_path / "handoff.csv"
+    write_input(source, [
+        ["Posting Date", "Issue Date", "Warning Letter Link", *HEADERS],
+        ["12/07/2026", "12/06/2026", "https://example.org/letter/other",
+         "8/12/2026", "", "Example Vallée Vet", "CVM", "", "", "", "https://example.org/letter/007"],
+    ])
+
+    assert main(command(source, output, "--day-first")) == 0
+    with output.open(encoding="utf-8-sig", newline="") as handle:
+        [row] = csv.DictReader(handle)
+    assert row == {
+        "Posted Date": "2026-12-08",
+        "Company Name": "Example Vallée Vet",
+        "Issuing Office": "CVM",
+        "Warning Letter URL": "https://example.org/letter/007",
+    }
+
+
+def test_day_first_keeps_text_dates_and_records_date_order_in_workbook(tmp_path):
+    source = tmp_path / "uk.csv"
+    output = tmp_path / "handoff.xlsx"
+    write_input(source, [
+        HEADERS,
+        ["2026-12-08", "29/11/2026", "Example Animal Health", "", "", "", "", "https://example.org/letter/008"],
+        ["December 7, 2026", "Dec 7, 2026", "Example Vet", "", "", "", "", "https://example.org/letter/007"],
+    ])
+
+    assert main(command(source, output, "--day-first")) == 0
+    with ZipFile(output) as book:
+        letters = ElementTree.fromstring(book.read("xl/worksheets/sheet1.xml"))
+        notes = ElementTree.fromstring(book.read("xl/worksheets/sheet2.xml"))
+    assert [letters.findtext(f".//{{*}}c[@r='E{row}']/{{*}}v") for row in (2, 3)] == ["9", "0"]
+    assert {"CSV slash dates", "Day/month/year"} <= {cell.text for cell in notes.iter() if cell.text}
+
+
+@pytest.mark.parametrize("bad_date", ["12/31/2026", "31/11/2026", "1.234,50"])
+def test_day_first_rejects_invalid_issue_dates_without_replacing_output(tmp_path, capsys, bad_date):
+    source = tmp_path / "uk.csv"
+    output = tmp_path / "handoff.csv"
+    output.write_bytes(b"previous report")
+    write_input(source, [
+        HEADERS,
+        ["08/12/2026", bad_date, "Example Vet", "", "", "", "", "https://example.org/letter/008"],
+    ])
+
+    with pytest.raises(SystemExit) as stopped:
+        main(command(source, output, "--day-first"))
+    assert stopped.value.code == 1
+    message = capsys.readouterr().err
+    assert "line 2, column 'Letter Issue Date'" in message
+    assert "day/month/year" in message
+    assert output.read_bytes() == b"previous report"
+
+
+def test_day_first_rejects_ambiguous_slash_dates_in_cli_window(tmp_path, capsys):
+    source = tmp_path / "uk.csv"
+    output = tmp_path / "handoff.csv"
+    output.write_bytes(b"previous report")
+    write_input(source, [
+        HEADERS,
+        ["08/12/2026", "", "Example Vet", "", "", "", "", "https://example.org/letter/008"],
+    ])
+    arguments = command(source, output, "--day-first")
+    arguments[arguments.index("--start") + 1] = "02/12/2026"
+    arguments[arguments.index("--end") + 1] = "08/12/2026"
+
+    with pytest.raises(SystemExit) as stopped:
+        main(arguments)
+    assert stopped.value.code == 1
+    assert "--start" in capsys.readouterr().err
+    assert output.read_bytes() == b"previous report"
+
+
+def test_day_first_unicode_handoff_path_on_ascii_console(tmp_path):
+    source = tmp_path / "uk.csv"
+    output = tmp_path / "synthèse.csv"
+    write_input(source, [
+        HEADERS,
+        ["08/12/2026", "", "Example Vet", "", "", "", "", "https://example.org/letter/008"],
+    ])
+
+    result = subprocess.run([sys.executable, "-m", "docai.cli", *command(source, output, "--day-first")],
+                            env={**os.environ, "PYTHONIOENCODING": "ascii"}, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert r"synth\xe8se.csv" in result.stdout
+    with output.open(encoding="utf-8-sig", newline="") as handle:
+        [row] = csv.DictReader(handle)
+    assert row["Posted Date"] == "2026-12-08"
 
 
 @pytest.mark.parametrize(("index", "alias"), [

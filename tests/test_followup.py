@@ -94,6 +94,63 @@ def test_changes_join_by_original_url_and_keep_late_follow_up_on_old_dates(tmp_p
         ]
 
 
+def test_changes_can_export_only_cases_on_the_docket(tmp_path, capsys, comparison_inputs):
+    previous, current, tracking, _ = comparison_inputs
+    tracking.write_text(f"Warning Letter URL,Owner,Disposition,Case ID\n{OLD_KEY},Docket,Route response,000217\n",
+                        encoding="utf-8")
+    output = tmp_path / "docket.csv"
+    capsys.readouterr()
+
+    assert main([*_changes(output, previous, current, tracking), "--tracked-only"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "Found 0 new letters, 1 new response, 1 new closeout across 1 letter."
+    assert len(lines) == 2
+    with output.open(encoding="utf-8-sig", newline="") as handle:
+        [row] = csv.DictReader(handle)
+    assert row["Case ID"] == "000217"
+    assert row["Warning Letter URL"] == OLD_KEY
+    assert (row["Response Letter URL"], row["Closeout Letter URL"]) == (REPLY, CLOSEOUT)
+
+
+def test_tracked_only_uses_resolved_exact_url_when_alias_points_to_another_letter(
+        tmp_path, capsys, comparison_inputs):
+    previous, current, tracking, _ = comparison_inputs
+    variant = OLD_KEY.replace("example.org", "Example.ORG") + "/"
+    tracking.write_bytes((
+        "Letter URL,Warning Letter URL,Assigned To,Owner,Status,Disposition,Case ID,Review Budget\r\n"
+        f'{NEW_KEY},{variant},Intake,,Open,Révision,000217,"1.234,50"\r\n'
+    ).encode("utf-8-sig"))
+    output = tmp_path / "tracked.xlsx"
+    capsys.readouterr()
+
+    assert main([*_changes(output, previous, current, tracking), "--tracked-only"]) == 0
+    stdout, stderr = capsys.readouterr()
+    assert not stderr
+    assert stdout.startswith("Found 0 new letters, 1 new response, 1 new closeout across 1 letter.")
+    with ZipFile(output) as book:
+        sheet = ElementTree.fromstring(book.read("xl/worksheets/sheet1.xml"))
+        links = ElementTree.fromstring(book.read("xl/worksheets/_rels/sheet1.xml.rels"))
+    text = {cell.findtext("{*}is/{*}t") for cell in sheet.findall(".//{*}c") if cell.get("t") == "inlineStr"}
+    assert {"Révision", "000217", "Tracking scope", "Matched cases only"} <= text
+    assert not {"Owner", "Intake", "Open", "1.234,50"} & text
+    assert {link.get("Target") for link in links} == {OLD_KEY, REPLY, CLOSEOUT}
+
+
+def test_tracked_only_warns_and_exports_no_rows_for_unmatched_case(tmp_path, capsys, comparison_inputs):
+    previous, current, tracking, _ = comparison_inputs
+    tracking.write_text(f"Source URL,Assigned To,Status,Case ID\n{NEW_KEY.replace('view=qa', 'view=QA')},,,000217\n",
+                        encoding="utf-8")
+    output = tmp_path / "tracked.csv"
+    capsys.readouterr()
+
+    assert main([*_changes(output, previous, current, tracking), "--tracked-only"]) == 0
+    stdout, stderr = capsys.readouterr()
+    assert stdout.startswith("Found 0 new letters, 0 new responses, 0 new closeouts across 0 letters.")
+    assert "1 tracking row without a match" in stderr
+    with output.open(encoding="utf-8-sig", newline="") as handle:
+        assert list(csv.reader(handle)) == [["Posted Date", "Company Name", "Change", "Warning Letter URL"]]
+
+
 @pytest.mark.parametrize("alias_first", [True, False])
 def test_changes_prefers_exact_tracking_headers(tmp_path, comparison_inputs, alias_first):
     previous, current, tracking, _ = comparison_inputs

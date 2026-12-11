@@ -1,0 +1,4 @@
+Warning Letter URL,Owner,Disposition,Case ID,Assigned To,Status
+https://example.org/letters/930027,Regulatory Docket,Route new response to case team,000217,Intake,Open
+https://example.org/letters/930050,Case Operations,Review closeout for file closure,000245,Intake,Open
+https://example.org/letters/930043,Case Operations,Maintain docket entry,000253,Intake,Open

@@ -145,6 +145,7 @@ def _collect(args: argparse.Namespace) -> int:
         return 0
 
     results, published = collect_urls(args.urls, args.cache, args.output, args.manifest,
+                                      csv_input=args.url_format == "csv",
                                       pacing_dir=args.pacing_dir, reviewed_names_path=args.reviewed_names)
     collected = sum(result.status == "collected" for result in results)
     merged = sum(result.status == "merged" for result in results)
@@ -264,6 +265,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="Last posting date, inclusive")
     posted.add_argument("--subject", action="append", default=[], metavar="TEXT",
                         help="Require this text in the subject. Repeat to require all terms.")
+    posted.add_argument("--day-first", action="store_true",
+                        help="Read slash dates in the input CSV as day/month/year")
     posted.add_argument("--keep-link-columns", action="store_true",
                         help="Keep response and closeout link columns in CSV even when blank")
     posted.add_argument("--output", action=_StoreOnce, type=Path, required=True, help="Output .csv or .xlsx file")
@@ -305,6 +308,8 @@ def _parser() -> argparse.ArgumentParser:
     changes.add_argument("--current", action=_StoreOnce, type=Path, required=True, help="Current posted snapshot JSON")
     changes.add_argument("--previous", action=_StoreOnce, type=Path, required=True, help="Previous posted snapshot JSON")
     changes.add_argument("--tracking", action=_StoreOnce, type=Path, required=True, help="Follow-up CSV keyed by letter URL")
+    changes.add_argument("--tracked-only", action="store_true",
+                         help="Include changes only for letters matched to the tracking CSV")
     changes.add_argument("--subject", action="append", default=[], metavar="TEXT",
                          help="Require this text in the subject. Repeat to require all terms.")
     changes.add_argument("--output", action=_StoreOnce, type=Path, required=True, help="Output .csv or .xlsx file")
@@ -313,7 +318,9 @@ def _parser() -> argparse.ArgumentParser:
     refresh = commands.add_parser("collect", help="Collect and cache public FDA letters")
     refresh.add_argument("--start", type=date.fromisoformat, help="First issue date for archive collection")
     refresh.add_argument("--end", type=date.fromisoformat, help="Last issue date for archive collection")
-    refresh.add_argument("--urls", type=Path, help="UTF-8 file with one FDA warning letter URL per line")
+    refresh.add_argument("--urls", type=Path, help="UTF-8 file of FDA warning letter URLs")
+    refresh.add_argument("--url-format", action=_StoreOnce, choices=("text", "csv"),
+                         help="Input format for --urls (default: text, one URL per line)")
     refresh.add_argument("--details", action="store_true", help="Show URL-list results as CSV after the summary")
     refresh.add_argument("--cache", type=Path, default=Path(".cache/fda"),
                          help="Cache directory (default: %(default)s)")
@@ -331,7 +338,7 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
-    if (argv is None and args.command in {"search", "export-review"}
+    if (argv is None and args.command in {"search", "export-review", "posted", "posted-changes", "collect"}
             and isinstance(sys.stdout, TextIOWrapper) and sys.stdout.errors == "strict"):
         # Keep the console encoding and escape characters it cannot display.
         sys.stdout.reconfigure(errors="backslashreplace")
@@ -340,6 +347,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.urls is not None and any(getattr(args, option) is not None for option in archive_options):
             parser.error("collect --urls cannot be combined with --start, --end, or --limit")
         if args.urls is None:
+            if args.url_format is not None:
+                parser.error("collect --url-format requires --urls")
             missing = [f"--{option}" for option in ("start", "end") if getattr(args, option) is None]
             if missing:
                 parser.error(f"the following arguments are required: {', '.join(missing)}")
